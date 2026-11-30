@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { waitUntil } from "@vercel/functions";
+import { waitUntil } from "@/lib/background";
 import { db } from "@/server/db";
 import { redis } from "@/lib/redis";
 

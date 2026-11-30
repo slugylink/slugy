@@ -133,16 +133,46 @@ const isLocalSubdomain = (
     hostname === `${subdomain}.127.0.0.1` ||
     hostname.startsWith(`${subdomain}.127.0.0.1:`));
 
+const isLoopbackHostname = (hostname: string): boolean =>
+  hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
+
+/**
+ * App-subdomain host for a request host.
+ *
+ * `SUBDOMAINS.app` is `app.<ROOT_DOMAIN>`, so it contains a port when
+ * `NEXT_PUBLIC_ROOT_DOMAIN` is `localhost:3000`. That value cannot be assigned
+ * to `URL.hostname` (the setter ignores anything with a port), which turned the
+ * root → app redirect into a self-redirect (`ERR_TOO_MANY_REDIRECTS`).
+ * `app.<ip>` is also rejected (numeric TLD), so loopback maps to
+ * `app.localhost`, which resolves to 127.0.0.1 in every browser.
+ */
+const appHostnameFor = (hostname: string): string => {
+  if (isLoopbackHostname(hostname)) return "app.localhost";
+  return SUBDOMAINS.app.replace(/:\d+$/, "");
+};
+
+/** Request hostname (no port), parsed from the `Host` header. */
+const requestHostname = (req: NextRequest): string => {
+  const host = req.headers.get("host")?.toLowerCase().trim() ?? "";
+  if (!host) return "";
+  if (host.startsWith("[")) {
+    const end = host.indexOf("]");
+    return end === -1 ? host : host.slice(0, end + 1);
+  }
+  return host.split(":")[0];
+};
+
 const normalizeHostname = (host: string | null): string =>
   (() => {
     const normalized = host?.toLowerCase().trim() ?? "";
     if (!normalized) return "";
 
-    // In local development, treat localhost as the root domain for routing.
+    // Treat loopback hosts as the root domain for routing. This is needed for
+    // `next dev`, and also for `npm run preview` / `wrangler dev`, which run
+    // the *production* build on localhost.
     if (
-      !IS_PRODUCTION &&
-      (normalized.startsWith("localhost:") ||
-        normalized.startsWith("127.0.0.1:"))
+      normalized.startsWith("localhost:") ||
+      normalized.startsWith("127.0.0.1:")
     ) {
       return ROOT_DOMAIN;
     }
@@ -226,12 +256,10 @@ export async function proxy(req: NextRequest): Promise<NextResponse> {
       return addSecurityHeaders(NextResponse.next());
     }
 
-    // HTTPS redirect (should be early) - Vercel handles SSL for custom domains
-    if (IS_PRODUCTION && req.headers.get("x-forwarded-proto") !== "https") {
-      const httpsURL = new URL(req.url);
-      httpsURL.protocol = "https:";
-      return redirectTo(httpsURL.toString(), 308);
-    }
+    // HTTPS is enforced by Cloudflare's "Always Use HTTPS" zone setting — not
+    // here. Redirects issued from Node middleware are re-based onto the
+    // incoming request origin by the adapter, so an `http → https` upgrade
+    // here would redirect back to `http` forever.
 
     if (isLocalSubdomain(hostname, "bio")) {
       const bioPath = resolveBioSubdomainPath(pathname);
@@ -452,7 +480,13 @@ async function handleRootDomain(
     const { token } = await getCachedSession(req);
     if (token) {
       const appUrl = new URL(req.url);
-      appUrl.hostname = SUBDOMAINS.app;
+      const requestHost = requestHostname(req);
+      appUrl.hostname = appHostnameFor(requestHost);
+      // Keep the dev port (localhost:3000 → app.localhost:3000); production
+      // hosts never carry a port.
+      if (!isLoopbackHostname(requestHost)) {
+        appUrl.port = "";
+      }
       // Preserve ?slugy_id= (and other params) across the root → app hop
       // so signup attribution survives the subdomain change.
       appUrl.search = url.search;

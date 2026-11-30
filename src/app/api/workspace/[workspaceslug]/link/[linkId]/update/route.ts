@@ -10,7 +10,7 @@ import {
   setLinkCache,
 } from "@/lib/cache-utils/link-cache";
 import { updateLink } from "@/lib/tinybird/slugy-links-metadata";
-import { waitUntil } from "@vercel/functions";
+import { waitUntil } from "@/lib/background";
 import {
   hashLinkPassword,
   isPasswordUnchanged,

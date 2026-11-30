@@ -29,7 +29,7 @@ import { sendLinkMetadata } from "@/lib/tinybird/slugy-links-metadata";
 import { redis } from "@/lib/redis";
 import { isRecursiveShortLink } from "@/lib/url-policy";
 import { validateUrlSafety } from "@/server/actions/url-scan";
-import { waitUntil } from "@vercel/functions";
+import { waitUntil } from "@/lib/background";
 
 const DEFAULT_DOMAIN = "slugy.co";
 const MAX_TAGS_PER_WORKSPACE = 5;

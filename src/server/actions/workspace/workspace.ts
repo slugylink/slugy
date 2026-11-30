@@ -6,7 +6,7 @@ import { requireSelf } from "@/lib/require-self";
 import { getAuthSession } from "@/lib/auth";
 import { db } from "@/server/db";
 import { checkWorkspaceLimit } from "@/server/actions/limit";
-import { waitUntil } from "@vercel/functions";
+import { waitUntil } from "@/lib/background";
 import { calculateUsagePeriod } from "@/lib/usage-period";
 import { revalidateTag, revalidatePath } from "next/cache";
 import { Prisma } from "@prisma/client";

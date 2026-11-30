@@ -8,7 +8,7 @@ import { checkWorkspaceAccessAndLimits } from "@/lib/subscription/limit-queries"
 import { invalidateLinkCacheBatch } from "@/lib/cache-utils/link-cache";
 import { validateUrlSafety } from "@/server/actions/url-scan";
 import { sendLinkMetadata } from "@/lib/tinybird/slugy-links-metadata";
-import { waitUntil } from "@vercel/functions";
+import { waitUntil } from "@/lib/background";
 import { jsonWithETag } from "@/lib/http";
 import { ensureCurrentUsageRecord } from "@/lib/usage/current-usage";
 import { canUsePremiumLinkFeatures } from "@/lib/subscription/entitlements";

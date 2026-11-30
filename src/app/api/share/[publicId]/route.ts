@@ -2,7 +2,7 @@ import { db } from "@/server/db";
 import { jsonWithETag } from "@/lib/http";
 import { z } from "zod";
 import { createHash } from "crypto";
-import { waitUntil } from "@vercel/functions";
+import { waitUntil } from "@/lib/background";
 import { redis } from "@/lib/redis";
 import { verifyLinkPassword } from "@/lib/link-password";
 import { canUseLeadTracking } from "@/lib/subscription/entitlements";

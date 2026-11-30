@@ -16,7 +16,7 @@ import {
   canUsePremiumLinkFeatures,
   getWorkspaceOwnerPlanTypeBySlug,
 } from "@/lib/subscription/entitlements";
-import { waitUntil } from "@vercel/functions";
+import { waitUntil } from "@/lib/background";
 import { apiSuccessPayload, apiErrorPayload } from "@/lib/api-response";
 import { Prisma } from "@prisma/client";
 import { inngest } from "@/inngest/client";
