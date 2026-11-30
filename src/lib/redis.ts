@@ -1,16 +1,18 @@
 import { Redis } from "@upstash/redis";
+import { lazyObject } from "@/lib/lazy";
 
-// Validate environment variables early for secure startup
-if (
-  !process.env.UPSTASH_REDIS_REST_URL ||
-  !process.env.UPSTASH_REDIS_REST_TOKEN
-) {
-  throw new Error("Missing Redis configuration in environment variables.");
-}
+// Constructed on first use: `next build` imports route modules to collect page
+// data, where the Upstash credentials are not available. Requests still fail
+// fast with the same message when the configuration is missing.
+export const redis = lazyObject(() => {
+  const url = process.env.UPSTASH_REDIS_REST_URL;
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
 
-export const redis = new Redis({
-  url: process.env.UPSTASH_REDIS_REST_URL,
-  token: process.env.UPSTASH_REDIS_REST_TOKEN,
+  if (!url || !token) {
+    throw new Error("Missing Redis configuration in environment variables.");
+  }
+
+  return new Redis({ url, token });
 });
 
 export const CACHE_BASE_TTL = 60 * 60 * 23; // 23 hours, in seconds

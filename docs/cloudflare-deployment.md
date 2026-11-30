@@ -44,28 +44,27 @@ If the R2 bucket name is different, update `wrangler.jsonc` and
 
 ### Environment variables
 
-Build-time — **Build variables and secrets** in the Workers Builds settings.
-This is the full production environment, not only the public values: `next
-build` evaluates every route module to collect page data, and several of them
-throw at import time when credentials are missing (`src/lib/resend.ts`,
-`src/lib/redis.ts`, `src/server/neon.ts`). A build with no variables dies with
-`Error: Missing API key. Pass it to the constructor new Resend(...)` or
-`Missing Redis configuration in environment variables`.
+`next build` imports every route module while collecting page data, so a
+module-scope `new Resend(...)` / `new Redis(...)` used to fail the build on CI,
+where secrets are absent. Those clients are now lazy
+(`src/lib/lazy.ts`), so the build itself needs **no** credentials — verified by
+building with every `.env` file removed.
 
-- Public/routing (inlined into the client bundle, so a stale value ships):
-  `NEXT_PUBLIC_ROOT_DOMAIN`, `NEXT_PUBLIC_APP_DOMAIN`, `NEXT_PUBLIC_BASE_URL`,
+Build-time — **Build variables and secrets** in the Workers Builds settings.
+Only the public values are genuinely required, because Next inlines
+`NEXT_PUBLIC_*` into both the client and server bundles:
+
+- `NEXT_PUBLIC_ROOT_DOMAIN`, `NEXT_PUBLIC_APP_DOMAIN`, `NEXT_PUBLIC_BASE_URL`,
   `NEXT_PUBLIC_APP_URL`, `NEXT_BASE_URL`, `NEXT_APP_URL`,
   `NEXT_PUBLIC_CHROME_STORE_URL`, `NEXT_PUBLIC_ASSETS`, and every
   `NEXT_PUBLIC_*_PRICE_ID` / `_PRODUCT_ID`
-- Required by module-scope code at build: `DATABASE_URL`, `RESEND_API_KEY`,
-  `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `BETTER_AUTH_SECRET`,
-  `BETTER_AUTH_URL`
-- Everything else the app reads: `POLAR_*`, `GITHUB_*`/`GOOGLE_*`,
-  `LINK_PASSWORD_COOKIE_SECRET`, `EMAIL_FROM`, `CRON_SECRET`, `QSTASH_*`,
-  `CLOUDFLARE_R2_*`, `INNGEST_*`, `TINYBIRD_*`, `DATABASE_REPLICA_URL`, …
 
+A missing `NEXT_PUBLIC_ROOT_DOMAIN` does not fail the build — it ships a Worker
+that throws `Missing required env var: NEXT_PUBLIC_ROOT_DOMAIN` on every
+request (`src/proxy.ts`). Missing price IDs silently disable checkout, and a
+stale `NEXT_PUBLIC_BASE_URL` bakes `localhost:3000` into emails and redirects.
 Copying the values from the Vercel project environment is the quickest way to
-get a byte-identical set.
+get the right set.
 
 Runtime secrets (`npx wrangler secret put <NAME>` for each, or the dashboard):
 
@@ -208,10 +207,10 @@ Keep the two lists in sync if a schedule changes.
   generate/validate/format and only requires the real URL for connecting
   commands.
 - **`Collecting page data` fails with `Missing API key … new Resend(...)` or
-  `Missing Redis configuration`:** build variables are empty. Add the full
-  production env under _Build variables and secrets_ (see above); `next build`
-  imports route modules, so credentials are required at build time, not only at
-  runtime.
+  `Missing Redis configuration`:** the build is running a commit from before
+  the SDK clients became lazy (`src/lib/lazy.ts`). On the current tree the build
+  needs no secrets at all — `npx next build` succeeds with every `.env` file
+  removed.
 - **Prisma engine error at runtime:** ensure `@prisma/client` is in
   `serverExternalPackages` and that `prisma generate` ran in the build.
 - **Dashboard variables disappear after a deploy:** `keep_vars` must be `true`
