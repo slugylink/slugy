@@ -1,47 +1,59 @@
 {
-  "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "slugy",
-  // Custom worker entry: re-exports the generated fetch handler and adds a
-  // scheduled() handler for the cron jobs that used to live in vercel.json.
-  "main": "./custom-worker.mjs",
-  "compatibility_date": "2026-11-01",
-  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
-  // Required: the unminified bundle is ~0.8 MiB over the 10 MiB Worker limit.
-  // Source maps are still generated locally for stack traces.
-  "minify": true,
-  "assets": {
-    "directory": ".open-next/assets",
-    "binding": "ASSETS"
-  },
-  "services": [
-    {
-      "binding": "WORKER_SELF_REFERENCE",
-      "service": "slugy"
-    }
-  ],
-  "images": {
-    "binding": "IMAGES"
-  },
-  "observability": {
-    "enabled": true
-  },
-  "r2_buckets": [
-    {
-      "binding": "NEXT_INC_CACHE_R2_BUCKET",
-      "bucket_name": "slugy-next-cache"
-    }
-  ],
-  // Cron schedules replace `crons` from vercel.json. Keep these in sync with
-  // CRON_ROUTES in custom-worker.ts.
-  "triggers": {
-    "crons": ["0 2 * * *", "15 2 * * *", "30 2 * * *"]
-  }
-  // Routes are commented out so the first `wrangler deploy` works before DNS
-  // is on Cloudflare. After moving slugy.co into your Cloudflare account,
-  // uncomment (wildcard routes cover app/bio/admin/api + customer subdomains):
-  //
-  // "routes": [
-  //   { "pattern": "slugy.co/*", "zone_name": "slugy.co" },
-  //   { "pattern": "*.slugy.co/*", "zone_name": "slugy.co" }
-  // ]
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "slugy",
+	// Custom worker entry: re-exports the generated fetch handler and adds a
+	// scheduled() handler for the cron jobs that used to live in vercel.json.
+	"main": "./custom-worker.mjs",
+	"compatibility_date": "2026-11-01",
+	"compatibility_flags": [
+		"nodejs_compat",
+		"global_fetch_strictly_public"
+	],
+	// Required: the unminified bundle is ~0.8 MiB over the 10 MiB Worker limit.
+	// Source maps are still generated locally for stack traces.
+	"minify": true,
+	"assets": {
+		"directory": ".open-next/assets",
+		"binding": "ASSETS"
+	},
+	"services": [
+		{
+			"binding": "WORKER_SELF_REFERENCE",
+			"service": "slugy"
+		}
+	],
+	"images": {
+		"binding": "IMAGES"
+	},
+	"observability": {
+		"enabled": true
+	},
+	"r2_buckets": [
+		{
+			"binding": "NEXT_INC_CACHE_R2_BUCKET",
+			"bucket_name": "slugy-next-cache"
+		},
+		{
+			"bucket_name": "slugy-next-cache",
+			"binding": "y",
+			"remote": true
+		}
+	],
+	// Cron schedules replace `crons` from vercel.json. Keep these in sync with
+	// CRON_ROUTES in custom-worker.ts.
+	"triggers": {
+		"crons": [
+			"0 2 * * *",
+			"15 2 * * *",
+			"30 2 * * *"
+		]
+	}
+	// Routes are commented out so the first `wrangler deploy` works before DNS
+	// is on Cloudflare. After moving slugy.co into your Cloudflare account,
+	// uncomment (wildcard routes cover app/bio/admin/api + customer subdomains):
+	//
+	// "routes": [
+	//   { "pattern": "slugy.co/*", "zone_name": "slugy.co" },
+	//   { "pattern": "*.slugy.co/*", "zone_name": "slugy.co" }
+	// ]
 }
