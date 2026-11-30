@@ -7,7 +7,7 @@ import { validateWorkspaceSlug } from "@/server/actions/workspace/workspace";
 import { invalidateLinkCacheBatch } from "@/lib/cache-utils/link-cache";
 import { deleteLink } from "@/lib/tinybird/slugy-links-metadata";
 import { releaseLinkQuota } from "@/lib/usage/quota";
-import { waitUntil } from "@vercel/functions";
+import { waitUntil } from "@/lib/background";
 
 const bulkDeleteSchema = z.object({
   linkIds: z.array(z.string()).min(1, "At least one link ID is required"),

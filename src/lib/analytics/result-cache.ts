@@ -1,5 +1,5 @@
 import { createHash } from "crypto";
-import { waitUntil } from "@vercel/functions";
+import { waitUntil } from "@/lib/background";
 import { type NextResponse } from "next/server";
 import { jsonWithETag } from "@/lib/http";
 import { redis } from "@/lib/redis";

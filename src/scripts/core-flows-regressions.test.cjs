@@ -155,6 +155,7 @@ test('workspace actions reject invalid slugs and prevent concurrent limit bypass
     '@/lib/require-self': guard,
     '@/server/actions/limit': { checkWorkspaceLimit: async () => ({ canCreate: true, maxLimit: 1 }) },
     '@vercel/functions': { waitUntil() {} },
+    '@/lib/background': { waitUntil() {} },
     '@/lib/usage-period': { calculateUsagePeriod: () => ({ periodStart: new Date(), periodEnd: new Date() }) },
     'next/cache': { revalidateTag() {}, revalidatePath() {} },
     '@prisma/client': { Prisma: { PrismaClientKnownRequestError: class extends Error {} } },

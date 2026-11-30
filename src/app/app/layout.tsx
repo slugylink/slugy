@@ -1,7 +1,6 @@
 import { ThemeProvider } from "@/components/theme-provider";
 import type { Metadata } from "next";
 import React from "react";
-import { SpeedInsights } from "@vercel/speed-insights/next";
 import { cn } from "@/lib/utils";
 import { Geist, Geist_Mono } from "next/font/google";
 import LegacyFreeUpgradePopup from "@/components/web/_billing/legacy-free-upgrade-popup";
@@ -40,7 +39,6 @@ const AppLayout = ({ children }: RootLayoutProps) => {
         <CaptureSlugyId />
         <TrackSignupLead />
         <LegacyFreeUpgradePopup />
-        <SpeedInsights />
       </ThemeProvider>
     </div>
   );

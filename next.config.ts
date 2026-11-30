@@ -4,6 +4,10 @@ const nextConfig: import("next").NextConfig = {
   reactCompiler: true,
   allowedDevOrigins: ["oxidize-ashen-pastel.ngrok-free.dev"],
 
+  // Prisma's generated client (and the workerd-specific entrypoint) must stay
+  // outside the bundle so @opennextjs/cloudflare can patch it.
+  serverExternalPackages: ["@prisma/client", ".prisma/client"],
+
   images: {
     formats: ["image/avif", "image/webp"],
     minimumCacheTTL: 86400,
@@ -144,16 +148,28 @@ const nextConfig: import("next").NextConfig = {
   },
 };
 
-export default withSentryConfig(nextConfig, {
-  org: "slugy",
-  project: "javascript-nextjs",
-  silent: !process.env.CI,
-  widenClientFileUpload: true,
-  tunnelRoute: "/monitoring",
-  webpack: {
-    automaticVercelMonitors: true,
-    treeshake: {
-      removeDebugLogging: true,
-    },
-  },
-});
+// Sentry's server/edge SDKs cannot run on Cloudflare Workers and add several
+// MiB to the Worker bundle, so only wrap the build when deploying to Vercel.
+// Browser error reporting is set up in `src/instrumentation-client.ts`.
+const isVercelBuild = process.env.VERCEL === "1";
+
+export default isVercelBuild
+  ? withSentryConfig(nextConfig, {
+      org: "slugy",
+      project: "javascript-nextjs",
+      silent: !process.env.CI,
+      widenClientFileUpload: true,
+      tunnelRoute: "/monitoring",
+      webpack: {
+        treeshake: {
+          removeDebugLogging: true,
+        },
+      },
+    })
+  : nextConfig;
+
+// Makes Cloudflare bindings available in `next dev` and keeps the adapter and
+// Next.js dev server in sync. No-op in production builds.
+import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
+
+initOpenNextCloudflareForDev();

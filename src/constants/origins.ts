@@ -18,13 +18,16 @@ const DEV_ORIGINS = [
 ];
 
 /**
- * Vercel preview deployments get a unique exact origin (e.g.
- * https://slugy-git-branch-team.vercel.app) so OAuth/magic-link work on
- * previews without opening auth to every vercel.app subdomain.
+ * Preview deployments get a unique exact origin so OAuth/magic-link work on
+ * previews without opening auth to every *.workers.dev / *.vercel.app
+ * subdomain. Set CF_PREVIEW_URL (hostname only, e.g.
+ * "abc123-slugy.<account>.workers.dev") for Cloudflare preview builds.
  */
 function previewOrigin(): string[] {
-  const vercelUrl = process.env.VERCEL_URL?.trim();
-  return vercelUrl ? [`https://${vercelUrl}`] : [];
+  const url =
+    process.env.CF_PREVIEW_URL?.trim() || process.env.VERCEL_URL?.trim();
+  if (!url) return [];
+  return [`https://${url.replace(/^https?:\/\//, "")}`];
 }
 
 export const origins = [

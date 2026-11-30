@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { unstable_cache, revalidateTag } from "next/cache";
-import { waitUntil } from "@vercel/functions";
+import { waitUntil } from "@/lib/background";
 import { getAuthSession } from "@/lib/auth";
 import {
   fetchAllWorkspaces,

@@ -1,7 +1,6 @@
 import { headers } from "next/headers";
 import { revalidateTag } from "next/cache";
 import { z } from "zod";
-import * as Sentry from "@sentry/nextjs";
 import { verifyPassword } from "better-auth/crypto";
 
 import { db } from "@/server/db";
@@ -144,9 +143,8 @@ const deletePolarCustomer = async (customerId: string): Promise<void> => {
     await polarClient.customers.delete({ id: customerId });
   } catch (error: unknown) {
     // Fail CLOSED: the user row must not disappear while Polar still bills.
-    Sentry.captureException(error, {
-      tags: { flow: "account-delete", step: "polar-customer-delete" },
-      extra: { customerId },
+    console.error("[Account Delete] polar-customer-delete:", error, {
+      customerId,
     });
     throw error;
   }
@@ -190,9 +188,9 @@ const revokePolarSubscriptions = async (
       if (/inactive|revok|cancel|not found|does not exist/i.test(message)) {
         continue;
       }
-      Sentry.captureException(error, {
-        tags: { flow: "account-delete", step: "polar-subscription-revoke" },
-        extra: { customerId, subscriptionId: id },
+      console.error("[Account Delete] polar-subscription-revoke:", error, {
+        customerId,
+        subscriptionId: id,
       });
       throw error;
     }
@@ -211,9 +209,9 @@ const revokePolarSubscriptions = async (
           const error = new Error(
             `Polar subscription still active after revoke: ${item.id}`,
           );
-          Sentry.captureException(error, {
-            tags: { flow: "account-delete", step: "polar-revoke-verify" },
-            extra: { customerId, subscriptionId: item.id },
+          console.error("[Account Delete] polar-revoke-verify:", error, {
+            customerId,
+            subscriptionId: item.id,
           });
           throw error;
         }
@@ -230,19 +228,12 @@ const signOutUser = async (): Promise<void> => {
   }
 };
 
-/** Structured audit trail: console (ships to Vercel logs) + Sentry. */
+/** Structured audit trail: console (shipped to the platform's log stream). */
 const auditAccountDeletion = (
   event: string,
   fields: Record<string, unknown>,
 ): void => {
   console.info(JSON.stringify({ event, ...fields }));
-  Sentry.captureMessage(`account-delete: ${event}`, {
-    level:
-      event.includes("failed") || event.includes("blocked")
-        ? "warning"
-        : "info",
-    extra: fields,
-  });
 };
 
 const captureRouteError = (
@@ -250,11 +241,7 @@ const captureRouteError = (
   step: string,
   extra?: Record<string, unknown>,
 ): void => {
-  console.error(`[Account Delete] ${step}:`, error);
-  Sentry.captureException(error, {
-    tags: { flow: "account-delete", step },
-    ...(extra ? { extra } : {}),
-  });
+  console.error(`[Account Delete] ${step}:`, error, extra ?? {});
 };
 
 /**
@@ -434,9 +421,9 @@ const cleanupExternalAssets = async (
       );
       results.forEach((result, i) => {
         if (result.status === "rejected") {
-          Sentry.captureException(result.reason, {
-            tags: { flow: "account-delete", step: "r2-delete" },
-            extra: { accountId, key: assets.fileKeys[i] },
+          console.error("[Account Delete] r2-delete:", result.reason, {
+            accountId,
+            key: assets.fileKeys[i],
           });
         }
       });
@@ -451,9 +438,10 @@ const cleanupExternalAssets = async (
     try {
       const result = await removeDomainFromVercel(domain);
       if (!result.success) {
-        Sentry.captureMessage("account-delete: vercel domain removal failed", {
-          level: "warning",
-          extra: { accountId, domain, error: result.error },
+        console.warn("account-delete: vercel domain removal failed", {
+          accountId,
+          domain,
+          error: result.error,
         });
       }
     } catch (error) {
@@ -465,14 +453,11 @@ const cleanupExternalAssets = async (
   }
 
   if (assets.cloudflareHostnameIds.length > 0) {
-    Sentry.captureMessage(
+    console.warn(
       "account-delete: Cloudflare custom hostnames need manual removal",
       {
-        level: "warning",
-        extra: {
-          accountId,
-          hostnameIds: assets.cloudflareHostnameIds,
-        },
+        accountId,
+        hostnameIds: assets.cloudflareHostnameIds,
       },
     );
   }
@@ -497,9 +482,9 @@ const cleanupExternalAssets = async (
     );
     results.forEach((result, j) => {
       if (result.status === "rejected") {
-        Sentry.captureException(result.reason, {
-          tags: { flow: "account-delete", step: "tinybird-tombstone" },
-          extra: { accountId, linkId: chunk[j]?.id },
+        console.error("[Account Delete] tinybird-tombstone:", result.reason, {
+          accountId,
+          linkId: chunk[j]?.id,
         });
       }
     });

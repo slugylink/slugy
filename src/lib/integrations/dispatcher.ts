@@ -1,4 +1,5 @@
 import { db } from "@/server/db";
+import { waitUntil } from "@/lib/background";
 import { inngest } from "@/inngest/client";
 import type { IntegrationEventName } from "@/lib/integrations/catalog";
 
@@ -40,15 +41,8 @@ export function emitIntegrationEvent(input: IntegrationFanoutInput): void {
     await inngest.send({ name: "integrations/webhook.deliver", data: input });
   };
 
-  // Vercel waitUntil keeps delivery alive after the response; plain
-  // fire-and-forget elsewhere. Dynamic import keeps edge/bundlers happy.
-  void import("@vercel/functions")
-    .then(({ waitUntil }) =>
-      waitUntil(send().catch((e) => console.error("[integrations] emit", e))),
-    )
-    .catch(() => {
-      void send().catch((e) => console.error("[integrations] emit", e));
-    });
+  // Keeps delivery alive after the response on Vercel and Cloudflare Workers.
+  waitUntil(send().catch((e) => console.error("[integrations] emit", e)));
 }
 
 export async function listActiveEndpoints(workspaceId: string, event: string) {

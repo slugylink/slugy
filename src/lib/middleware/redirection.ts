@@ -1,4 +1,4 @@
-import { waitUntil } from "@vercel/functions";
+import { waitUntil } from "@/lib/background";
 import { NextRequest, NextResponse, userAgent } from "next/server";
 import { getLink } from "./get-link";
 import { detectTrigger } from "./detect-trigger";

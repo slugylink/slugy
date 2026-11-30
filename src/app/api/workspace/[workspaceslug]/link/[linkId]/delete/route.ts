@@ -7,7 +7,7 @@ import { getWorkspaceAccess, hasRole } from "@/lib/workspace-access";
 import { invalidateLinkCache } from "@/lib/cache-utils/link-cache";
 import { deleteLink } from "@/lib/tinybird/slugy-links-metadata";
 import { releaseLinkQuota } from "@/lib/usage/quota";
-import { waitUntil } from "@vercel/functions";
+import { waitUntil } from "@/lib/background";
 
 export async function DELETE(
   req: Request,

@@ -1,35 +1,59 @@
-import AWS from "aws-sdk";
+import {
+  S3Client,
+  GetObjectCommand,
+  PutObjectCommand,
+  DeleteObjectCommand,
+} from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import CryptoJS from "crypto-js";
 
+const SIGNED_URL_TTL_SECONDS = 3600;
+
 export class S3Service {
-  private s3: AWS.S3;
   private bucketName: string;
-  private accountId: string;
+  private client?: S3Client;
 
   constructor(bucketName: string) {
-    if (!bucketName) {
-      throw new Error("Bucket name is required for S3Service");
-    }
-    
     this.bucketName = bucketName;
-    this.accountId = process.env.CLOUDFLARE_ACCOUNT_ID!;
-    
-    if (!this.accountId) {
+  }
+
+  /**
+   * Built lazily: on Cloudflare Workers the environment is only guaranteed to
+   * be populated at request time, and building the config at module scope
+   * would break `next build` when the R2 vars are not present.
+   */
+  private get s3(): S3Client {
+    if (!this.bucketName) {
+      throw new Error(
+        "CLOUDFLARE_R2_BUCKET_NAME environment variable is required",
+      );
+    }
+
+    const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+    if (!accountId) {
       throw new Error("CLOUDFLARE_ACCOUNT_ID environment variable is required");
     }
-    
-    if (!process.env.CLOUDFLARE_R2_ACCESS_KEY_ID || !process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY) {
-      throw new Error("CLOUDFLARE_R2_ACCESS_KEY_ID and CLOUDFLARE_R2_SECRET_ACCESS_KEY environment variables are required");
+
+    if (
+      !process.env.CLOUDFLARE_R2_ACCESS_KEY_ID ||
+      !process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY
+    ) {
+      throw new Error(
+        "CLOUDFLARE_R2_ACCESS_KEY_ID and CLOUDFLARE_R2_SECRET_ACCESS_KEY environment variables are required",
+      );
     }
-    
-    this.s3 = new AWS.S3({
+
+    this.client ??= new S3Client({
       region: "auto", // Cloudflare R2 uses "auto" region
-      endpoint: `https://${this.accountId}.r2.cloudflarestorage.com`,
-      accessKeyId: process.env.CLOUDFLARE_R2_ACCESS_KEY_ID,
-      secretAccessKey: process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY,
-      signatureVersion: "v4",
-      s3ForcePathStyle: true, // Required for R2
+      endpoint: `https://${accountId}.r2.cloudflarestorage.com`,
+      credentials: {
+        accessKeyId: process.env.CLOUDFLARE_R2_ACCESS_KEY_ID,
+        secretAccessKey: process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY,
+      },
+      forcePathStyle: true, // Required for R2
     });
+
+    return this.client;
   }
 
   private generateUniqueId(): string {
@@ -44,20 +68,21 @@ export class S3Service {
     const uniqueId = this.generateUniqueId();
     const fileKey = `uploads/${uniqueId}`;
 
-    const params = {
+    const command = new PutObjectCommand({
       Bucket: this.bucketName,
       Key: fileKey,
-      Expires: 3600,
       ContentType: contentType,
       ContentDisposition: `attachment; filename="${originalFilename}"`,
       Metadata: {
         "original-filename": originalFilename,
         "original-name": originalFilename,
       },
-    };
+    });
 
     try {
-      const signedUrl = await this.s3.getSignedUrlPromise("putObject", params);
+      const signedUrl = await getSignedUrl(this.s3, command, {
+        expiresIn: SIGNED_URL_TTL_SECONDS,
+      });
       // Use Cloudflare R2 public URL format
       const publicUrl = `https://pub-${this.bucketName}.r2.dev/${fileKey}`;
 
@@ -74,24 +99,25 @@ export class S3Service {
   }
 
   async getObject(key: string) {
-    const params = {
-      Bucket: this.bucketName,
-      Key: key,
-    };
-
-    return this.s3.getObject(params).promise();
+    return this.s3.send(
+      new GetObjectCommand({ Bucket: this.bucketName, Key: key }),
+    );
   }
 
-  async uploadFile(key: string, buffer: Buffer, contentType: string) {
-    const params = {
-      Bucket: this.bucketName,
-      Key: key,
-      Body: buffer,
-      ContentType: contentType,
-    };
-
+  async uploadFile(
+    key: string,
+    body: Buffer | Uint8Array,
+    contentType: string,
+  ) {
     try {
-      await this.s3.upload(params).promise();
+      await this.s3.send(
+        new PutObjectCommand({
+          Bucket: this.bucketName,
+          Key: key,
+          Body: body,
+          ContentType: contentType,
+        }),
+      );
     } catch (error) {
       console.error("Error uploading file to S3:", error);
       throw error;
@@ -99,13 +125,10 @@ export class S3Service {
   }
 
   async deleteFile(key: string) {
-    const params = {
-      Bucket: this.bucketName,
-      Key: key,
-    };
-
     try {
-      await this.s3.deleteObject(params).promise();
+      await this.s3.send(
+        new DeleteObjectCommand({ Bucket: this.bucketName, Key: key }),
+      );
     } catch (error) {
       console.error("Error deleting file from S3:", error);
       throw error;
@@ -113,11 +136,6 @@ export class S3Service {
   }
 }
 
-// Initialize S3Service with proper error handling
-const bucketName = process.env.CLOUDFLARE_R2_BUCKET_NAME;
-if (!bucketName) {
-  console.error("CLOUDFLARE_R2_BUCKET_NAME environment variable is not set");
-  throw new Error("CLOUDFLARE_R2_BUCKET_NAME environment variable is required");
-}
-
-export const s3Service = new S3Service(bucketName);
+export const s3Service = new S3Service(
+  process.env.CLOUDFLARE_R2_BUCKET_NAME ?? "",
+);

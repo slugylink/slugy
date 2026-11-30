@@ -1,13 +1,16 @@
 import { PrismaClient } from "@prisma/client";
 import { PrismaNeon } from "@prisma/adapter-neon";
 import { neonConfig } from "@neondatabase/serverless";
-import ws from "ws";
 import { readReplicas } from "@prisma/extension-read-replicas";
 
-// Neon WebSocket config for Node.js (once)
-neonConfig.webSocketConstructor = ws;
-// HTTP queries avoid a WebSocket handshake on each serverless invocation.
+// Query over HTTP instead of opening a WebSocket per invocation. This works
+// unchanged in Node.js and in Cloudflare Workers (no `ws` polyfill needed).
 neonConfig.poolQueryViaFetch = true;
+// Workers and Node.js 22+ expose a global WebSocket. Set it explicitly so
+// interactive transactions do not fall back to the Node-only `ws` package.
+if (typeof WebSocket !== "undefined") {
+  neonConfig.webSocketConstructor = WebSocket;
+}
 
 declare global {
   var prisma: PrismaClient | undefined;

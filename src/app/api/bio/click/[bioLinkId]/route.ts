@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { waitUntil } from "@vercel/functions";
+import { waitUntil } from "@/lib/background";
 import { db } from "@/server/db";
 import { addUTMParams } from "@/utils/bio-links";
 import { detectTrigger } from "@/lib/middleware/detect-trigger";
