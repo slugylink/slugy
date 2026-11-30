@@ -15,10 +15,9 @@ the Edge runtime, which this app does not use.
   Worker limit and 10 ms CPU budget are not enough for this bundle.
 - Node.js 20.9+ (Node 22+ recommended — `src/server/db.ts` uses the global
   `WebSocket` when present).
-- The app builds on Linux. On Windows use WSL or deploy from CI: OpenNext
-  creates symlinks in `.open-next/`, and without **Windows Developer Mode** the
-  build dies with
-  `EPERM: operation not permitted, symlink ... '.open-next/middleware/...'`.
+- Works on Windows, macOS and Linux. `@opennextjs/aws` copies traced files on
+  Windows instead of symlinking, so Developer Mode is not required (older
+  adapter versions failed with `EPERM: ... symlink`).
 
 ## One-time setup
 
@@ -30,14 +29,43 @@ npx wrangler r2 bucket create slugy-next-cache   # Next.js ISR cache
 If the R2 bucket name is different, update `wrangler.jsonc` and
 `open-next.config.ts` accordingly.
 
+### Workers Builds settings (git-connected deploy)
+
+| Field          | Value                             |
+| -------------- | --------------------------------- |
+| Build command  | `npx opennextjs-cloudflare build` |
+| Deploy command | `npx wrangler deploy`             |
+| Root directory | `/` (repo root)                   |
+
+`npm ci` runs before the build command, so the `postinstall` hook
+(`prisma generate`) executes first. `prisma.config.ts` only demands a real
+`DATABASE_URL` for commands that open a connection; `generate`, `validate` and
+`format` fall back to a placeholder, so a credential-free install succeeds.
+
 ### Environment variables
 
-Build-time (must be set in **Build variables and secrets** if you use Workers
-Builds — `NEXT_PUBLIC_*` values are inlined into the client bundle):
+Build-time — **Build variables and secrets** in the Workers Builds settings.
+This is the full production environment, not only the public values: `next
+build` evaluates every route module to collect page data, and several of them
+throw at import time when credentials are missing (`src/lib/resend.ts`,
+`src/lib/redis.ts`, `src/server/neon.ts`). A build with no variables dies with
+`Error: Missing API key. Pass it to the constructor new Resend(...)` or
+`Missing Redis configuration in environment variables`.
 
-- `NEXT_PUBLIC_ROOT_DOMAIN`, `NEXT_PUBLIC_APP_DOMAIN`, `NEXT_PUBLIC_BASE_URL`,
-  `NEXT_PUBLIC_APP_URL`, `NEXT_BASE_URL`, `NEXT_APP_URL`
-- `NEXT_PUBLIC_CHROME_STORE_URL` and every `NEXT_PUBLIC_*_PRICE_ID`
+- Public/routing (inlined into the client bundle, so a stale value ships):
+  `NEXT_PUBLIC_ROOT_DOMAIN`, `NEXT_PUBLIC_APP_DOMAIN`, `NEXT_PUBLIC_BASE_URL`,
+  `NEXT_PUBLIC_APP_URL`, `NEXT_BASE_URL`, `NEXT_APP_URL`,
+  `NEXT_PUBLIC_CHROME_STORE_URL`, `NEXT_PUBLIC_ASSETS`, and every
+  `NEXT_PUBLIC_*_PRICE_ID` / `_PRODUCT_ID`
+- Required by module-scope code at build: `DATABASE_URL`, `RESEND_API_KEY`,
+  `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `BETTER_AUTH_SECRET`,
+  `BETTER_AUTH_URL`
+- Everything else the app reads: `POLAR_*`, `GITHUB_*`/`GOOGLE_*`,
+  `LINK_PASSWORD_COOKIE_SECRET`, `EMAIL_FROM`, `CRON_SECRET`, `QSTASH_*`,
+  `CLOUDFLARE_R2_*`, `INNGEST_*`, `TINYBIRD_*`, `DATABASE_REPLICA_URL`, …
+
+Copying the values from the Vercel project environment is the quickest way to
+get a byte-identical set.
 
 Runtime secrets (`npx wrangler secret put <NAME>` for each, or the dashboard):
 
@@ -51,9 +79,14 @@ Runtime secrets (`npx wrangler secret put <NAME>` for each, or the dashboard):
   `CLOUDFLARE_R2_ACCESS_KEY_ID`, `CLOUDFLARE_R2_SECRET_ACCESS_KEY`
 - `INNGEST_*`, `QSTASH_*`, `TINYBIRD_*`, `SENTRY_AUTH_TOKEN` (optional services)
 
-`wrangler deploy` deletes dashboard-managed variables unless you pass
-`--keep-vars`. `npm run deploy` does not, so prefer
-`npm run deploy -- --keep-vars` once variables live in the dashboard.
+These are needed at **runtime only** — build variables are not visible to the
+deployed Worker. `@opennextjs/cloudflare` copies the Worker's string bindings
+into `process.env`, so `src/lib/env.ts` validates them on the first request.
+
+`wrangler deploy` treats `vars` as the source of truth and would delete
+dashboard-managed variables. `wrangler.jsonc` sets `"keep_vars": true` so they
+survive every Workers Builds deploy; prefer dashboard secrets /
+`wrangler secret put` over `vars` in the config file.
 
 ## Deploy
 
@@ -67,44 +100,37 @@ is moved.
 
 ### Building on Windows or in CI
 
-OpenNext symlinks traced files, so a plain Windows build fails with `EPERM`.
-Enable **Developer Mode** (Settings → System → For developers) to allow
-symlinks, or build on Linux. Supported paths:
+`@opennextjs/aws` copies traced files on `win32` instead of symlinking them, so
+`npx opennextjs-cloudflare build` works from PowerShell without Developer Mode
+(verified on `@opennextjs/cloudflare@1.20.19` / `wrangler@4.169.1`). Supported
+deploy paths:
 
 - **Cloudflare Workers Builds** (recommended): connect the GitHub repo in the
-  Cloudflare dashboard, set the build command to
-  `npx opennextjs-cloudflare build` and the deploy command to
-  `npx wrangler deploy`, then add every environment variable under
-  _Build variables and secrets_.
+  Cloudflare dashboard and use the build/deploy commands and variables from
+  [Workers Builds settings](#workers-builds-settings-git-connected-deploy).
 - **GitHub Actions**: run `npm ci`,
   `npx opennextjs-cloudflare build`, then `npx wrangler deploy` on
   `ubuntu-latest` with `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`
   secrets, plus the env vars from above.
-- **WSL locally**: `wsl --install`, install Node 22 inside the distro, clone the
-  repo into the Linux filesystem (not `/mnt/c`, and install dependencies there
-  so native binaries match the platform), then run `npm run deploy`.
-
-> The build in this repo was initially validated on Windows by temporarily
-> patching
-> `node_modules/@opennextjs/cloudflare/node_modules/@opennextjs/aws/dist/build/copyTracedFiles.js`
-> to copy instead of `symlinkSync`. That patch is lost on `npm install` and is
-> not maintained — use Developer Mode, WSL, or CI instead.
+- **Windows or WSL locally**: `npm run deploy` after `npx wrangler login`. The
+  local Prisma client is generated for your OS, so re-run the build on the same
+  platform that deploys.
 
 ### Bundle size
 
 `wrangler.jsonc` sets `"minify": true`; without it the Worker is ~10.2 MiB
-compressed and **exceeds** the 10 MiB paid-plan limit. Current dry-run size:
+compressed and **exceeds** the 10 MiB paid-plan limit. Latest dry-run on this
+branch:
 
 ```
-custom-worker.js    8.40 MiB gz
-query_compiler wasm 1.09 MiB gz
-total               9.52 MiB / 10.00 MiB   (wrangler reports 9748 KiB)
+Total Upload: 35738.55 KiB / gzip: 9733.69 KiB   (9.50 MiB / 10.00 MiB)
 ```
 
-Most of the bundle is the Prisma client plus the Next.js server runtime. If it
-creeps over the limit again, `npx wrangler deploy --dry-run` prints the total;
-trim by removing unused heavy server dependencies rather than by disabling
-`minify`.
+The margin is ~500 KiB — enough for the current tree, not for a new heavy
+dependency. Most of the bundle is the Prisma client plus the Next.js server
+runtime. If it creeps over the limit again, `npx wrangler deploy --dry-run`
+prints the total; trim by removing unused heavy server dependencies rather than
+by disabling `minify`.
 
 ## DNS cutover
 
@@ -175,6 +201,25 @@ Keep the two lists in sync if a schedule changes.
   every redirect) behind the existing cache or a Queue.
 - **`Cannot find module '.open-next/worker.js'`:** build first; the file is
   generated by `opennextjs-cloudflare build`.
-- **Prisma engine error:** ensure `@prisma/client` is in
+- **`PrismaConfigEnvError: Cannot resolve environment variable: DATABASE_URL`
+  during `npm clean-install`:** the `postinstall` hook runs `prisma generate`
+  before any build variable is needed. `prisma.config.ts` must not call
+  `env("DATABASE_URL")` at load time — it uses a placeholder for
+  generate/validate/format and only requires the real URL for connecting
+  commands.
+- **`Collecting page data` fails with `Missing API key … new Resend(...)` or
+  `Missing Redis configuration`:** build variables are empty. Add the full
+  production env under _Build variables and secrets_ (see above); `next build`
+  imports route modules, so credentials are required at build time, not only at
+  runtime.
+- **Prisma engine error at runtime:** ensure `@prisma/client` is in
   `serverExternalPackages` and that `prisma generate` ran in the build.
+- **Dashboard variables disappear after a deploy:** `keep_vars` must be `true`
+  in `wrangler.jsonc` (it is), otherwise `wrangler deploy` deletes every
+  variable it does not own.
+- **`A request to the Cloudflare API failed` / `Authentication error` in the
+  deploy step:** the Workers Builds deploy runs `npx wrangler deploy` with the
+  build token; make sure the deploy command is not `npx wrangler deploy
+--dry-run` and the Worker name in `wrangler.jsonc` (`slugy`) matches the one
+  in the dashboard.
 - **Windows build failures:** run under WSL or deploy from CI.
