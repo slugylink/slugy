@@ -194,7 +194,24 @@ const vercel: HostingProvider = {
           error: data?.error?.message || "Failed to verify domain on Vercel",
         };
       }
-      return { success: true, verified: data?.verified === true };
+      if (data?.verified !== true) {
+        return { success: true, verified: false };
+      }
+
+      // Vercel reports ownership separately from certificate issuance; only
+      // claim the domain is usable once TLS actually terminates for it.
+      const tls = await probeTls(domain);
+      if (!tls.ok) {
+        return {
+          success: true,
+          verified: false,
+          error:
+            `Vercel accepted ${domain}, but TLS is not ready yet (${tls.reason}). ` +
+            "Wait for the certificate to be issued, then verify again.",
+        };
+      }
+
+      return { success: true, verified: true };
     } catch (error) {
       return {
         success: false,
@@ -295,6 +312,35 @@ async function netlifySite(token: string, siteId: string) {
   return (await response.json()) as NetlifySite;
 }
 
+/**
+ * Confirm a hostname actually completes a TLS handshake.
+ *
+ * DNS pointing at the platform is not enough: until the platform issues a
+ * certificate, the browser gets `ERR_TLS_CERT_ALTNAME_INVALID` against a
+ * wildcard default cert and shows "Your connection is not private". A domain is
+ * only usable when this succeeds, so it gates the "Active" badge.
+ */
+async function probeTls(domain: string): Promise<{
+  ok: boolean;
+  reason?: string;
+}> {
+  try {
+    await fetch(`https://${domain}/`, {
+      method: "HEAD",
+      redirect: "manual",
+      signal: AbortSignal.timeout(10000),
+    });
+    return { ok: true };
+  } catch (error) {
+    const cause = (error as { cause?: { code?: string; message?: string } })
+      .cause;
+    return {
+      ok: false,
+      reason: cause?.code ?? cause?.message ?? "TLS handshake failed",
+    };
+  }
+}
+
 /** Netlify attaches extra domains as one array — read, modify, write. */
 async function netlifySetAliases(
   token: string,
@@ -390,11 +436,24 @@ const netlify: HostingProvider = {
       }
 
       const dns = await netlify.checkDns(domain);
-      return {
-        success: true,
-        verified: dns.configured,
-        error: dns.configured ? undefined : dns.error,
-      };
+      if (!dns.configured) {
+        return { success: true, verified: false, error: dns.error };
+      }
+
+      // DNS is right; the domain is only usable once Netlify has issued a
+      // certificate for it (otherwise the browser shows a TLS name mismatch).
+      const tls = await probeTls(domain);
+      if (!tls.ok) {
+        return {
+          success: true,
+          verified: false,
+          error:
+            `DNS points at Netlify, but no certificate is issued for ${domain} yet (${tls.reason}). ` +
+            "Add the domain under Project configuration → Domain management, wait for TLS provisioning, then verify again.",
+        };
+      }
+
+      return { success: true, verified: true };
     } catch (error) {
       return {
         success: false,
