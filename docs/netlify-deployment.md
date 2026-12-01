@@ -87,19 +87,44 @@ matters because Netlify does **not** allow wildcard subdomains by default:
   team** ([Netlify support thread](https://answers.netlify.com/t/unable-to-get-wildcard-subdomains-working-on-free-plan-with-custom-domain/127021)).
 - You do not need them: six explicit aliases cover every host the app serves.
 
-**Custom domains for customers are the one real gap.** Customer provisioning
-(`src/lib/domain-utils.ts`, `src/app/api/workspace/[workspaceslug]/domains/route.ts`)
-calls the **Vercel Domains API** and tells customers to CNAME to
-`cname.vercel-dns.com`. On Netlify that flow still writes to the Vercel project,
-so:
+### Customer custom domains
 
-- Customers added while on Vercel keep working only while DNS points at Vercel.
-- Before switching hosts, add those domains to the Netlify site manually (Site
-  configuration → Domain management) and re-point their DNS.
-- Doing this automatically requires a Netlify implementation: `PATCH
-/api/v1/sites/{site_id}` with `custom_domain` / domain aliases, then poll
-  certificate state. Tracked in [cloudflare-deployment.md](./cloudflare-deployment.md#remaining-work)
-  (the same item is open for any non-Vercel host).
+Both hosts are supported by the same code:
+[`src/lib/domains/provider.ts`](../src/lib/domains/provider.ts) defines a small
+`HostingProvider` interface (`add` / `remove` / `verify` / `checkDns` /
+`dnsInstructions`) with a Vercel implementation (Domains API) and a Netlify
+implementation (site domain aliases). `src/lib/domain-utils.ts` re-exports them,
+so the API routes and UI never mention a platform.
+
+Which one runs is decided by `CUSTOM_DOMAIN_PROVIDER` (`vercel` | `netlify`); if
+unset it picks whichever credentials exist. Set on the Netlify site:
+
+| Variable                            | Value                                                          |
+| ----------------------------------- | -------------------------------------------------------------- |
+| `CUSTOM_DOMAIN_PROVIDER`            | `netlify`                                                      |
+| `NETLIFY_AUTH_TOKEN`                | Netlify → User settings → Applications → personal access token |
+| `NETLIFY_SITE_ID`                   | Project configuration → General → Site information             |
+| `NETLIFY_SITE_NAME`                 | the site's `<name>.netlify.app`, used for the customer CNAME   |
+| `NEXT_PUBLIC_CUSTOM_DOMAIN_CNAME`   | `<name>.netlify.app` (inlined at build)                        |
+| `NEXT_PUBLIC_CUSTOM_DOMAIN_APEX_IP` | `75.2.60.5` (inlined at build)                                 |
+
+Flow: **Add Domain** → `PATCH /sites/{site_id}` adds the domain to
+`domain_aliases` → the customer creates the CNAME (`<name>.netlify.app`) or an
+apex `A` record (`75.2.60.5`) → **Verify** checks DNS over HTTPS and Netlify
+issues the certificate on its own. Netlify has no ownership TXT record, so the
+`_vercel` TXT row is hidden when the CNAME target is not a Vercel one.
+
+**Two Netlify constraints to plan around:**
+
+- Aliases live in a single array on the site and Netlify recommends **≤ 50
+  aliases per site** ([add a domain alias](https://docs.netlify.com/manage/domains/configure-domains/add-a-domain-alias/));
+  its certificate provider also rate-limits bursts. Past that, shard tenants
+  across multiple Netlify sites (same repo) or keep bulk custom domains on
+  Vercel, which has no practical per-project limit.
+- Alias writes are read-modify-write (`GET` site → `PATCH` array), so two
+  concurrent **Add Domain** clicks can race. The API already serialises per
+  workspace via the quota transaction, but cross-tenant concurrency is possible;
+  retry a failed add.
 
 ## Cron caveats on Netlify
 
@@ -143,12 +168,12 @@ meantime to the Vercel project, re-point DNS, and re-enable `vercel.json` crons.
 
 **What does not survive a switch:**
 
-| Item                                | Behaviour on Netlify                                     |
-| ----------------------------------- | -------------------------------------------------------- |
-| ISR/page cache                      | Cold — pages re-render once; fine, just slower first hit |
-| Customer custom-domain provisioning | Vercel API only (see above)                              |
-| Server-side Sentry                  | Disabled since the Cloudflare migration; client SDK only |
-| Vercel Analytics / Speed Insights   | Vercel-only; use Netlify Analytics if needed             |
+| Item                              | Behaviour on Netlify                                                                                                                                |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ISR/page cache                    | Cold — pages re-render once; fine, just slower first hit                                                                                            |
+| Customer domains already attached | Re-add them on the new host (the DB rows carry over, the platform attachment does not) — switching `CUSTOM_DOMAIN_PROVIDER` changes only _new_ adds |
+| Server-side Sentry                | Disabled since the Cloudflare migration; client SDK only                                                                                            |
+| Vercel Analytics / Speed Insights | Vercel-only; use Netlify Analytics if needed                                                                                                        |
 
 ## Netlify limits worth knowing
 

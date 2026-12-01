@@ -1,4 +1,4 @@
-import { headers } from "next/headers";
+﻿import { headers } from "next/headers";
 import { revalidateTag } from "next/cache";
 import { z } from "zod";
 import { verifyPassword } from "better-auth/crypto";
@@ -13,7 +13,7 @@ import { invalidateSessionPresenceCache } from "@/lib/middleware/get-session";
 import { checkAccountDeleteRateLimit } from "@/lib/middleware/rate-limit";
 import { invalidateLinkCacheBatch } from "@/lib/cache-utils/link-cache";
 import { invalidateMultipleBioPublicCache } from "@/lib/cache-utils/bio-public-cache";
-import { removeDomainFromVercel } from "@/lib/domain-utils";
+import { removeCustomDomain } from "@/lib/domain-utils";
 import { deleteLink as tombstoneLinkInTinybird } from "@/lib/tinybird/slugy-links-metadata";
 
 // Constants
@@ -89,7 +89,7 @@ const getRootDomain = (hostHeader: string | null): string | null => {
 /**
  * Clear auth cookies in a way browsers will accept.
  * Must match original cookie Path/Domain/Secure/HttpSameSite or the cookie stays.
- * crossSubDomainCookies means Domain=.slugy.co — clear both host-only and root domain.
+ * crossSubDomainCookies means Domain=.slugy.co â€” clear both host-only and root domain.
  */
 const buildCookieClearHeaders = (req: Request): Headers => {
   const responseHeaders = new Headers();
@@ -255,7 +255,7 @@ const deleteUserAndRelatedData = async (
 ): Promise<void> => {
   try {
     await db.$transaction(async (tx) => {
-      // Rows whose FK has (or had) no onDelete — delete/null BEFORE user.
+      // Rows whose FK has (or had) no onDelete â€” delete/null BEFORE user.
       await tx.workspaceApiKey.deleteMany({
         where: { createdBy: accountId },
       });
@@ -316,7 +316,7 @@ interface DeletableAssets {
   bioUsernames: string[];
 }
 
-/** Stored file fields hold R2 keys or full URLs — normalize to object keys. */
+/** Stored file fields hold R2 keys or full URLs â€” normalize to object keys. */
 const extractR2Key = (value: string | null | undefined): string | null => {
   if (!value || typeof value !== "string") return null;
   const trimmed = value.trim();
@@ -406,7 +406,7 @@ const collectDeletableAssets = async (
 
 /**
  * Best-effort external cleanup AFTER the DB delete commits. Nothing here may
- * throw — each step reports to Sentry and the rest continue.
+ * throw â€” each step reports to Sentry and the rest continue.
  */
 const cleanupExternalAssets = async (
   accountId: string,
@@ -433,10 +433,10 @@ const cleanupExternalAssets = async (
   }
 
   // Vercel project domains must be detached (no Cloudflare hostname helper
-  // exists — those ids are Sentry-logged below for manual removal).
+  // exists â€” those ids are Sentry-logged below for manual removal).
   for (const domain of assets.customDomains) {
     try {
-      const result = await removeDomainFromVercel(domain);
+      const result = await removeCustomDomain(domain);
       if (!result.success) {
         console.warn("account-delete: vercel domain removal failed", {
           accountId,
@@ -644,7 +644,7 @@ export async function DELETE(req: Request, { params }: RouteParams) {
         });
         auditAccountDeletion("failed.billing", { accountId, customerId });
         return apiErrors.badGateway(
-          "Could not cancel billing. Your account was NOT deleted — please try again or contact support.",
+          "Could not cancel billing. Your account was NOT deleted â€” please try again or contact support.",
         );
       }
     }
@@ -665,7 +665,7 @@ export async function DELETE(req: Request, { params }: RouteParams) {
     ]);
 
     // External cleanup is best-effort and never blocks the response.
-    // (Fire-and-forget would be dropped on some runtimes; await it — the
+    // (Fire-and-forget would be dropped on some runtimes; await it â€” the
     // account is already gone, slowness here only delays this response.)
     await cleanupExternalAssets(accountId, assets).catch((error) =>
       captureRouteError(error, "external-cleanup", { accountId }),
@@ -739,7 +739,7 @@ export async function PATCH(req: Request, { params }: RouteParams) {
     const validatedData = UpdateAccountSchema.parse(body);
 
     // A foreign/not-owned default workspace is rejected BEFORE the
-    // transaction (previously P2025 → generic 500).
+    // transaction (previously P2025 â†’ generic 500).
     if (validatedData.defaultWorkspaceId) {
       const owned = await db.workspace.findFirst({
         where: { id: validatedData.defaultWorkspaceId, userId: accountId },

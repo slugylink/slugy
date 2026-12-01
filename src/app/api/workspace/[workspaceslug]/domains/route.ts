@@ -4,10 +4,12 @@ import { getAuthSession } from "@/lib/auth";
 import {
   validateDomain,
   isDomainInUse,
-  addDomainToVercel,
-  removeDomainFromVercel,
-  verifyDomainOnVercel,
-  checkDnsConfiguration,
+  addCustomDomain,
+  removeCustomDomain,
+  verifyCustomDomain,
+  checkCustomDomainDns,
+  getDnsInstructions,
+  getDomainProvider,
 } from "@/lib/domain-utils";
 import {
   withWorkspaceQuota,
@@ -178,18 +180,22 @@ export async function POST(
         });
       },
     );
-    let vercelResult;
+    let providerResult;
     try {
-      vercelResult = await addDomainToVercel(domain);
+      providerResult = await addCustomDomain(domain);
     } catch (error) {
       await db.customDomain.delete({ where: { id: reservation.id } });
       throw error;
     }
-    if (!vercelResult.success) {
+    if (!providerResult.success) {
       await db.customDomain.delete({ where: { id: reservation.id } });
       return jsonWithETag(
         req,
-        { error: vercelResult.error || "Failed to add domain to Vercel" },
+        {
+          error:
+            providerResult.error ||
+            `Failed to attach domain to ${getDomainProvider().label}`,
+        },
         { status: 500 },
       );
     }
@@ -198,21 +204,25 @@ export async function POST(
       customDomain = await db.customDomain.update({
         where: { id: reservation.id },
         data: {
-          verificationToken: vercelResult.verificationRecord?.value || null,
+          verificationToken: providerResult.verificationRecord?.value || null,
         },
       });
     } catch (error) {
-      await removeDomainFromVercel(domain).catch(() => undefined);
+      await removeCustomDomain(domain).catch(() => undefined);
       await db.customDomain.delete({ where: { id: reservation.id } });
       throw error;
     }
+
+    const dns = getDnsInstructions();
 
     return jsonWithETag(
       req,
       {
         domain: customDomain,
-        verificationRecord: vercelResult.verificationRecord,
-        cnameTarget: "cname.vercel-dns.com",
+        verificationRecord: providerResult.verificationRecord,
+        cnameTarget: dns.cname,
+        apexIp: dns.apexIp,
+        provider: getDomainProvider().id,
       },
       { status: 201 },
     );
@@ -288,10 +298,13 @@ export async function DELETE(
       );
     }
 
-    // Remove from Vercel (continue on failure)
-    const vercelResult = await removeDomainFromVercel(customDomain.domain);
-    if (!vercelResult.success) {
-      console.error("Failed to remove domain from Vercel:", vercelResult.error);
+    // Detach from the hosting provider (continue on failure: the row must go).
+    const removeResult = await removeCustomDomain(customDomain.domain);
+    if (!removeResult.success) {
+      console.error(
+        `Failed to remove domain from ${getDomainProvider().label}:`,
+        removeResult.error,
+      );
     }
 
     // (Link collection for Tinybird tombstones is unnecessary: the guard
@@ -357,7 +370,7 @@ export async function PATCH(
 
     // Handle verify action
     if (action === "verify") {
-      // Verification fans out to Vercel + DNS-over-HTTPS — throttle abuse.
+      // Verification fans out to the hosting API + DNS-over-HTTPS — throttle.
       const verifyLimit = await checkDomainVerifyRateLimit(customDomain.domain);
       if (!verifyLimit.success) {
         return jsonWithETag(
@@ -367,15 +380,16 @@ export async function PATCH(
         );
       }
 
-      // Verify domain on Vercel (primary SSL provider)
-      const vercelVerifyResult = await verifyDomainOnVercel(
+      // Ask the hosting provider whether it accepts the domain (Vercel checks
+      // ownership/SSL state, Netlify checks the alias is attached).
+      const providerVerifyResult = await verifyCustomDomain(
         customDomain.domain,
       );
 
       // Check actual DNS configuration
-      const dnsCheckResult = await checkDnsConfiguration(customDomain.domain);
+      const dnsCheckResult = await checkCustomDomainDns(customDomain.domain);
 
-      const isVerified = vercelVerifyResult.verified;
+      const isVerified = providerVerifyResult.verified;
       const isDnsConfigured = dnsCheckResult.configured;
 
       // Update domain in database
@@ -393,10 +407,10 @@ export async function PATCH(
         domain: updatedDomain,
         verified: isVerified,
         configured: isDnsConfigured,
-        vercelVerified: vercelVerifyResult.verified,
+        vercelVerified: providerVerifyResult.verified,
         dnsConfigured: isDnsConfigured,
-        error: !vercelVerifyResult.success
-          ? vercelVerifyResult.error
+        error: !providerVerifyResult.success
+          ? providerVerifyResult.error
           : !dnsCheckResult.success
             ? dnsCheckResult.error
             : undefined,

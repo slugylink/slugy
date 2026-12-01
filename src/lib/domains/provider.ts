@@ -1,0 +1,498 @@
+/**
+ * Custom-domain provisioning, abstracted over the hosting provider.
+ *
+ * A customer domain only works once the *platform* knows about it: Vercel
+ * attaches it to the project, Netlify attaches it to the site as a domain
+ * alias. Both then issue TLS automatically once DNS points at them. The app's
+ * own routing (`src/proxy.ts` reads `Host`) is provider-agnostic.
+ *
+ * The active provider is picked with `CUSTOM_DOMAIN_PROVIDER` (vercel|netlify)
+ * and falls back to whichever credentials are present, so moving between the
+ * two hosts does not need a code change.
+ *
+ * Netlify caveat: aliases are one array on the site, and Netlify recommends no
+ * more than ~50 aliases per site (its certificate provider also rate-limits
+ * bursts). Past that, split tenants across sites.
+ */
+
+export type DomainProviderId = "vercel" | "netlify";
+
+export interface DnsInstructions {
+  /** CNAME target for subdomains (`go.customer.com` → this). */
+  cname: string;
+  /** Anycast IP for apex A records, when the provider supports one. */
+  apexIp?: string;
+}
+
+export interface ProviderResult {
+  success: boolean;
+  error?: string;
+}
+
+export interface AddDomainResult extends ProviderResult {
+  verificationRecord?: { type: string; name: string; value: string };
+}
+
+export interface VerifyDomainResult extends ProviderResult {
+  verified: boolean;
+}
+
+export interface DnsCheckResult extends ProviderResult {
+  configured: boolean;
+}
+
+export interface HostingProvider {
+  id: DomainProviderId;
+  label: string;
+  isConfigured(): boolean;
+  dnsInstructions(): DnsInstructions;
+  add(domain: string): Promise<AddDomainResult>;
+  remove(domain: string): Promise<ProviderResult>;
+  verify(domain: string): Promise<VerifyDomainResult>;
+  checkDns(domain: string): Promise<DnsCheckResult>;
+}
+
+const NETLIFY_API = "https://api.netlify.com/api/v1";
+const VERCEL_API = "https://api.vercel.com";
+
+/** Netlify's anycast addresses for apex A records. */
+const NETLIFY_APEX_IPS = ["75.2.60.5", "75.2.70.75"];
+/** Vercel's anycast address for apex A records. */
+const VERCEL_APEX_IP = "76.76.21.21";
+
+/** CNAME/A targets shown to customers. Override per host with env vars. */
+const CNAME_TARGET = process.env.NEXT_PUBLIC_CUSTOM_DOMAIN_CNAME?.trim();
+const APEX_IP = process.env.NEXT_PUBLIC_CUSTOM_DOMAIN_APEX_IP?.trim();
+
+async function readJson<T>(response: Response): Promise<T | null> {
+  try {
+    return (await response.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+// ───────────────────────────── Vercel ─────────────────────────────
+
+function vercelCredentials() {
+  const token = process.env.VERCEL_TOKEN;
+  const projectId = process.env.VERCEL_PROJECT_ID;
+  const teamId = process.env.VERCEL_TEAM_ID;
+  if (!token || !projectId || !teamId) {
+    throw new Error("Vercel credentials not configured");
+  }
+  return { token, projectId, teamId };
+}
+
+const vercel: HostingProvider = {
+  id: "vercel",
+  label: "Vercel",
+  isConfigured: () =>
+    Boolean(
+      process.env.VERCEL_TOKEN &&
+        process.env.VERCEL_PROJECT_ID &&
+        process.env.VERCEL_TEAM_ID,
+    ),
+  dnsInstructions: () => ({
+    cname: CNAME_TARGET || "cname.vercel-dns.com",
+    apexIp: APEX_IP || VERCEL_APEX_IP,
+  }),
+
+  async add(domain) {
+    try {
+      const { token, projectId, teamId } = vercelCredentials();
+      const response = await fetch(
+        `${VERCEL_API}/v10/projects/${projectId}/domains?teamId=${teamId}`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ name: domain }),
+          signal: AbortSignal.timeout(15000),
+        },
+      );
+      const data = await readJson<{
+        error?: { message?: string };
+        verification?: Array<{ type: string; domain: string; value: string }>;
+      }>(response);
+
+      if (!response.ok) {
+        return {
+          success: false,
+          error: data?.error?.message || "Failed to add domain to Vercel",
+        };
+      }
+
+      const txt = data?.verification?.find((entry) => entry.type === "TXT");
+      return {
+        success: true,
+        verificationRecord: txt
+          ? { type: txt.type, name: txt.domain, value: txt.value }
+          : undefined,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : "Failed to add domain",
+      };
+    }
+  },
+
+  async remove(domain) {
+    try {
+      const { token, projectId, teamId } = vercelCredentials();
+      const response = await fetch(
+        `${VERCEL_API}/v9/projects/${projectId}/domains/${domain}?teamId=${teamId}`,
+        {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(15000),
+        },
+      );
+      if (!response.ok) {
+        const data = await readJson<{ error?: { message?: string } }>(response);
+        return {
+          success: false,
+          error: data?.error?.message || "Failed to remove domain from Vercel",
+        };
+      }
+      return { success: true };
+    } catch (error) {
+      return {
+        success: false,
+        error:
+          error instanceof Error ? error.message : "Failed to remove domain",
+      };
+    }
+  },
+
+  async verify(domain) {
+    try {
+      const { token, projectId, teamId } = vercelCredentials();
+      const response = await fetch(
+        `${VERCEL_API}/v9/projects/${projectId}/domains/${domain}/verify?teamId=${teamId}`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          signal: AbortSignal.timeout(15000),
+        },
+      );
+      const data = await readJson<{
+        verified?: boolean;
+        error?: { message?: string };
+      }>(response);
+
+      if (!response.ok) {
+        return {
+          success: false,
+          verified: false,
+          error: data?.error?.message || "Failed to verify domain on Vercel",
+        };
+      }
+      return { success: true, verified: data?.verified === true };
+    } catch (error) {
+      return {
+        success: false,
+        verified: false,
+        error:
+          error instanceof Error ? error.message : "Failed to verify domain",
+      };
+    }
+  },
+
+  async checkDns(domain) {
+    // Vercel's own config endpoint is authoritative for SSL/verification.
+    let misconfigured: boolean | null = null;
+    try {
+      const { token, teamId } = vercelCredentials();
+      const response = await fetch(
+        `${VERCEL_API}/v6/domains/${encodeURIComponent(domain)}/config?teamId=${teamId}`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(10000),
+        },
+      );
+      if (response.ok) {
+        const config = await readJson<{ misconfigured?: boolean }>(response);
+        if (typeof config?.misconfigured === "boolean") {
+          misconfigured = config.misconfigured;
+        }
+      }
+    } catch {
+      // Fall through to the DNS-only verdict.
+    }
+
+    const dns = await resolveDns(domain, {
+      cnameSuffixes: ["vercel-dns.com"],
+      aRecords: [APEX_IP || VERCEL_APEX_IP],
+    });
+
+    const instructions = vercel.dnsInstructions();
+
+    if (misconfigured === true) {
+      return {
+        success: true,
+        configured: false,
+        error:
+          `Vercel reports this domain as misconfigured. Point its CNAME to ` +
+          `${instructions.cname}` +
+          (instructions.apexIp
+            ? ` (or its apex A record to ${instructions.apexIp}).`
+            : "."),
+      };
+    }
+
+    if (!dns.matches) {
+      return {
+        success: true,
+        configured: false,
+        error:
+          `DNS does not point to Vercel yet. Add a CNAME to ${instructions.cname}` +
+          (instructions.apexIp
+            ? ` (or an apex A record to ${instructions.apexIp})`
+            : "") +
+          " and retry.",
+      };
+    }
+
+    return { success: true, configured: true };
+  },
+};
+
+// ───────────────────────────── Netlify ─────────────────────────────
+
+function netlifyCredentials() {
+  const token = process.env.NETLIFY_AUTH_TOKEN;
+  const siteId = process.env.NETLIFY_SITE_ID;
+  if (!token || !siteId) {
+    throw new Error(
+      "Netlify credentials not configured (NETLIFY_AUTH_TOKEN, NETLIFY_SITE_ID)",
+    );
+  }
+  return { token, siteId };
+}
+
+interface NetlifySite {
+  name?: string;
+  default_domain?: string;
+  custom_domain?: string | null;
+  domain_aliases?: string[];
+}
+
+async function netlifySite(token: string, siteId: string) {
+  const response = await fetch(`${NETLIFY_API}/sites/${siteId}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) {
+    throw new Error(`Netlify site lookup failed (${response.status})`);
+  }
+  return (await response.json()) as NetlifySite;
+}
+
+/** Netlify attaches extra domains as one array — read, modify, write. */
+async function netlifySetAliases(
+  token: string,
+  siteId: string,
+  aliases: string[],
+) {
+  const response = await fetch(`${NETLIFY_API}/sites/${siteId}`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ domain_aliases: aliases }),
+    signal: AbortSignal.timeout(15000),
+  });
+  const data = await readJson<{ message?: string }>(response);
+  if (!response.ok) {
+    throw new Error(
+      data?.message || `Netlify update failed (${response.status})`,
+    );
+  }
+}
+
+const netlify: HostingProvider = {
+  id: "netlify",
+  label: "Netlify",
+  isConfigured: () =>
+    Boolean(process.env.NETLIFY_AUTH_TOKEN && process.env.NETLIFY_SITE_ID),
+  dnsInstructions: () => ({
+    cname:
+      CNAME_TARGET ||
+      (process.env.NETLIFY_SITE_NAME
+        ? `${process.env.NETLIFY_SITE_NAME}.netlify.app`
+        : "<your-site>.netlify.app"),
+    apexIp: APEX_IP || NETLIFY_APEX_IPS[0],
+  }),
+
+  async add(domain) {
+    try {
+      const { token, siteId } = netlifyCredentials();
+      const site = await netlifySite(token, siteId);
+      const aliases = site.domain_aliases ?? [];
+
+      if (site.custom_domain === domain || aliases.includes(domain)) {
+        return { success: true };
+      }
+
+      await netlifySetAliases(token, siteId, [...aliases, domain]);
+      // Netlify has no TXT ownership record: it validates by DNS + serves the
+      // site, then issues the certificate on its own.
+      return { success: true };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : "Failed to add domain",
+      };
+    }
+  },
+
+  async remove(domain) {
+    try {
+      const { token, siteId } = netlifyCredentials();
+      const site = await netlifySite(token, siteId);
+      const aliases = (site.domain_aliases ?? []).filter(
+        (alias) => alias !== domain,
+      );
+      await netlifySetAliases(token, siteId, aliases);
+      return { success: true };
+    } catch (error) {
+      return {
+        success: false,
+        error:
+          error instanceof Error ? error.message : "Failed to remove domain",
+      };
+    }
+  },
+
+  async verify(domain) {
+    try {
+      const { token, siteId } = netlifyCredentials();
+      const site = await netlifySite(token, siteId);
+      const attached =
+        site.custom_domain === domain ||
+        (site.domain_aliases ?? []).includes(domain);
+
+      if (!attached) {
+        return {
+          success: false,
+          verified: false,
+          error:
+            "Domain is not attached to the Netlify site yet. Re-add it, then retry.",
+        };
+      }
+
+      const dns = await netlify.checkDns(domain);
+      return {
+        success: true,
+        verified: dns.configured,
+        error: dns.configured ? undefined : dns.error,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        verified: false,
+        error:
+          error instanceof Error ? error.message : "Failed to verify domain",
+      };
+    }
+  },
+
+  async checkDns(domain) {
+    const instructions = netlify.dnsInstructions();
+    const dns = await resolveDns(domain, {
+      cnameSuffixes: ["netlify.app", "netlify.com"],
+      aRecords: [instructions.apexIp].filter(Boolean) as string[],
+    });
+
+    if (dns.matches) return { success: true, configured: true };
+
+    return {
+      success: true,
+      configured: false,
+      error:
+        `DNS does not point to Netlify yet. Add a CNAME from ${domain} to ` +
+        `${instructions.cname}, or an apex A record to ${instructions.apexIp}, ` +
+        "then retry. Netlify issues the certificate after DNS resolves.",
+    };
+  },
+};
+
+// ───────────────────────────── Shared ─────────────────────────────
+
+/**
+ * Resolve a hostname's CNAME/A records over DNS-over-HTTPS. Google's resolver
+ * is used because it works from Workers, Node and the browser alike.
+ */
+async function resolveDns(
+  domain: string,
+  expected: { cnameSuffixes: string[]; aRecords: string[] },
+): Promise<{ matches: boolean }> {
+  const query = async (type: "CNAME" | "A") => {
+    try {
+      const response = await fetch(
+        `https://dns.google/resolve?name=${encodeURIComponent(domain)}&type=${type}`,
+        { signal: AbortSignal.timeout(10000) },
+      );
+      if (!response.ok) return [] as string[];
+      const data = (await response.json()) as {
+        Answer?: Array<{ type: number; data: string }>;
+      };
+      const wanted = type === "CNAME" ? 5 : 1;
+      return (data.Answer ?? [])
+        .filter((answer) => answer.type === wanted)
+        .map((answer) => answer.data.trim());
+    } catch {
+      return [] as string[];
+    }
+  };
+
+  const cnames = await query("CNAME");
+  const cnameMatch = cnames.some((value) =>
+    expected.cnameSuffixes.some((suffix) =>
+      new RegExp(`(^|\\.)${suffix.replace(/\./g, "\\.")}\\.?$`, "i").test(
+        value,
+      ),
+    ),
+  );
+  if (cnameMatch) return { matches: true };
+
+  const addresses = await query("A");
+  return {
+    matches: addresses.some((address) => expected.aRecords.includes(address)),
+  };
+}
+
+function resolveProvider(): HostingProvider {
+  const explicit = process.env.CUSTOM_DOMAIN_PROVIDER?.trim().toLowerCase();
+  if (explicit === "netlify") return netlify;
+  if (explicit === "vercel") return vercel;
+  // No explicit choice: use whichever credentials are configured.
+  if (netlify.isConfigured()) return netlify;
+  return vercel;
+}
+
+export function getDomainProvider(): HostingProvider {
+  return resolveProvider();
+}
+
+export const addCustomDomain = (domain: string) =>
+  getDomainProvider().add(domain);
+export const removeCustomDomain = (domain: string) =>
+  getDomainProvider().remove(domain);
+export const verifyCustomDomain = (domain: string) =>
+  getDomainProvider().verify(domain);
+export const checkCustomDomainDns = (domain: string) =>
+  getDomainProvider().checkDns(domain);
+
+/** DNS records to show customers for the active provider. */
+export function getDnsInstructions(): DnsInstructions {
+  return getDomainProvider().dnsInstructions();
+}
