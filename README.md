@@ -72,26 +72,26 @@ Competitor figures from public pricing pages, checked 9 October 2026 — verify 
 
 <div align="center">
 
-![Tech Icons](https://skillicons.dev/icons?i=nextjs,ts,tailwind,prisma,postgres,redis,vercel,cloudflare,sentry,github)
+![Tech Icons](https://skillicons.dev/icons?i=nextjs,ts,tailwind,prisma,postgres,redis,vercel,netlify,sentry,github)
 
 </div>
 
-| Category        | Tool                                                                                                                                                 |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Framework       | ![Next.js](https://img.shields.io/badge/Next.js_16-black?logo=nextdotjs&logoColor=white) (App Router, React 19)                                      |
-| Language        | ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)                                                        |
-| Styling         | ![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS_v4-06B6D4?logo=tailwindcss&logoColor=white)                                                |
-| Auth            | ![Better Auth](https://img.shields.io/badge/Better_Auth-000000)                                                                                      |
-| ORM             | ![Prisma](https://img.shields.io/badge/Prisma-2D3748?logo=prisma&logoColor=white)                                                                    |
-| Database        | ![Neon Postgres](https://img.shields.io/badge/Neon_Postgres-00E599?logo=postgresql&logoColor=white)                                                  |
-| Cache / Queue   | ![Upstash Redis](https://img.shields.io/badge/Upstash_Redis-DC382D?logo=redis&logoColor=white) ![QStash](https://img.shields.io/badge/QStash-00C950) |
-| Background jobs | ![Inngest](https://img.shields.io/badge/Inngest-000000?logo=inngest&logoColor=white)                                                                 |
-| Analytics       | ![Tinybird](https://img.shields.io/badge/Tinybird-FF4A5B)                                                                                            |
-| Email           | ![Resend](https://img.shields.io/badge/Resend-000000?logo=resend&logoColor=white)                                                                    |
-| Storage         | ![Cloudflare R2](https://img.shields.io/badge/Cloudflare_R2-F38020?logo=cloudflare&logoColor=white)                                                  |
-| Billing         | ![Polar](https://img.shields.io/badge/Polar-000000)                                                                                                  |
-| Monitoring      | ![Sentry](https://img.shields.io/badge/Sentry-362D59?logo=sentry&logoColor=white)                                                                    |
-| Hosting         | ![Vercel](https://img.shields.io/badge/Vercel-000000?logo=vercel&logoColor=white)                                                                    |
+| Category        | Tool                                                                                                                                                                   |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Framework       | ![Next.js](https://img.shields.io/badge/Next.js_16-black?logo=nextdotjs&logoColor=white) (App Router, React 19)                                                        |
+| Language        | ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)                                                                          |
+| Styling         | ![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS_v4-06B6D4?logo=tailwindcss&logoColor=white)                                                                  |
+| Auth            | ![Better Auth](https://img.shields.io/badge/Better_Auth-000000)                                                                                                        |
+| ORM             | ![Prisma](https://img.shields.io/badge/Prisma-2D3748?logo=prisma&logoColor=white)                                                                                      |
+| Database        | ![Neon Postgres](https://img.shields.io/badge/Neon_Postgres-00E599?logo=postgresql&logoColor=white)                                                                    |
+| Cache / Queue   | ![Upstash Redis](https://img.shields.io/badge/Upstash_Redis-DC382D?logo=redis&logoColor=white) ![QStash](https://img.shields.io/badge/QStash-00C950)                   |
+| Background jobs | ![Inngest](https://img.shields.io/badge/Inngest-000000?logo=inngest&logoColor=white)                                                                                   |
+| Analytics       | ![Tinybird](https://img.shields.io/badge/Tinybird-FF4A5B)                                                                                                              |
+| Email           | ![Resend](https://img.shields.io/badge/Resend-000000?logo=resend&logoColor=white)                                                                                      |
+| Storage         | ![Cloudflare R2](https://img.shields.io/badge/Cloudflare_R2-F38020?logo=cloudflare&logoColor=white)                                                                    |
+| Billing         | ![Polar](https://img.shields.io/badge/Polar-000000)                                                                                                                    |
+| Monitoring      | ![Sentry](https://img.shields.io/badge/Sentry-362D59?logo=sentry&logoColor=white)                                                                                      |
+| Hosting         | ![Vercel](https://img.shields.io/badge/Vercel-000000?logo=vercel&logoColor=white) ![Netlify](https://img.shields.io/badge/Netlify-00C7B7?logo=netlify&logoColor=white) |
 
 ---
 
@@ -102,7 +102,13 @@ Competitor figures from public pricing pages, checked 9 October 2026 — verify 
 - Node.js 20+
 - A Postgres database ([Neon](https://neon.tech) recommended)
 - Upstash Redis account (for caching / rate limits)
-- Optional: Tinybird, Resend, Polar, Cloudflare R2, Vercel accounts for full functionality
+- Optional: Tinybird, Resend, Polar, Cloudflare R2, Vercel or Netlify accounts for full functionality
+
+> **Deployment targets:** Vercel is the primary host and Netlify is a hot
+> standby, so a usage limit on one can be worked around by re-pointing DNS at
+> the other. See [`docs/netlify-deployment.md`](./docs/netlify-deployment.md)
+> for the setup and the switch runbook. Cloudflare Workers is retired (free-plan
+> CPU limits); its config is kept for reference only.
 
 > **Self-hosting scope:** `docker-compose.yml` provisions local Postgres +
 > a Neon-compatible proxy for development only — it is not a complete

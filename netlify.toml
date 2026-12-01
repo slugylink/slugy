@@ -1,0 +1,32 @@
+# Netlify build configuration.
+#
+# Next.js is handled by Netlify's OpenNext-based runtime
+# (@netlify/plugin-nextjs), which Netlify installs automatically for projects
+# with a `next` dependency. Nothing else is required — the App Router, route
+# handlers, middleware (Next 16 `proxy.ts`) and next/image all run on the
+# Node.js runtime, unlike the Cloudflare Workers target.
+
+[build]
+  command = "npm run build"
+  publish = ".next"
+
+[build.environment]
+  # Next.js 16 requires Node >= 20.9; pin the LTS line instead of relying on
+  # whatever the image defaults to.
+  NODE_VERSION = "22"
+  NEXT_TELEMETRY_DISABLED = "1"
+  # `prisma generate` runs from `postinstall`; keep npm quiet but not silent.
+  NPM_FLAGS = "--no-audit --no-fund"
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
+
+# Cron jobs live in netlify/functions/cron-*.mjs as Scheduled Functions.
+# They call the app's own /api/cron/* routes with CRON_SECRET — see
+# netlify/lib/cron.mjs.
+
+[dev]
+  command = "npm run dev"
+  targetPort = 3000
+  framework = "next"

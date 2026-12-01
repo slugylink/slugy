@@ -1,4 +1,17 @@
-# Deploying Slugy to Cloudflare Workers
+# Deploying Slugy to Cloudflare Workers (retired)
+
+> **Status: retired, kept for reference.** Cloudflare Workers was dropped on
+> 2026-12-01: the free plan allows **10 ms of CPU per request**
+> ([limits](https://developers.cloudflare.com/workers/platform/limits/#account-plan-limits))
+> while this app needs ~1 s per render, so every request returned
+> `Error 1102 Worker exceeded resource limits`. Workers Paid would raise the
+> limit to 30 s, but the project now deploys to Vercel (primary) and Netlify
+> (standby) instead — see [netlify-deployment.md](./netlify-deployment.md).
+>
+> `wrangler.jsonc`, `open-next.config.ts` and `custom-worker.mjs` are inert on
+> those hosts; `next.config.ts` only calls the adapter's dev hook under
+> `next dev`. Re-read this file if you ever revisit Workers, and budget for the
+> Paid plan.
 
 Slugy runs on **Cloudflare Workers** through the
 [`@opennextjs/cloudflare`](https://opennext.js.org/cloudflare) adapter (Next.js

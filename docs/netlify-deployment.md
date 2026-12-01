@@ -1,0 +1,183 @@
+# Deploying Slugy: Vercel (primary) + Netlify (standby)
+
+Slugy runs on **Vercel** day to day and can be re-pointed at **Netlify** when
+Vercel usage limits are hit (and back again). Both targets run the same Node.js
+build — no platform-specific code path, no edge runtime, no adapter patches in
+application code.
+
+> **Cloudflare Workers is retired.** The free plan gives 10 ms of CPU per
+> request; one Next.js render of this app costs ~1 s, so every page died with
+> `Error 1102 Worker exceeded resource limits`. `wrangler.jsonc`,
+> `open-next.config.ts` and `custom-worker.mjs` are kept for reference only and
+> are inert on Vercel/Netlify. See
+> [cloudflare-deployment.md](./cloudflare-deployment.md).
+
+## How each host runs this app
+
+| Concern    | Vercel                                  | Netlify                                                      |
+| ---------- | --------------------------------------- | ------------------------------------------------------------ |
+| Build      | `next build` (auto-detected)            | `npm run build`, `publish = .next` (OpenNext-based runtime)  |
+| Runtime    | Node.js serverless functions            | Node.js functions (`@netlify/plugin-nextjs`, auto-installed) |
+| Middleware | `src/proxy.ts` (Node.js runtime)        | same — bundled as a Node middleware handler, not edge        |
+| Images     | `next/image` optimizer                  | Netlify Image CDN via the Next runtime                       |
+| Crons      | `vercel.json` → `crons`                 | `netlify/functions/cron-*.mjs` (Scheduled Functions)         |
+| Limits     | Hobby cap: function GB-hours, edge reqs | Credit-based Starter plan — check current pricing            |
+
+Netlify supports Next.js 13.5+ — including **Next 16, Turbopack and the React
+Compiler** — through its [OpenNext-based runtime](https://docs.netlify.com/build/frameworks/framework-setup-guides/nextjs/overview/),
+with no config beyond `netlify.toml`.
+
+## Files that make Netlify work
+
+| File                                              | Purpose                                                          |
+| ------------------------------------------------- | ---------------------------------------------------------------- |
+| `netlify.toml`                                    | Build command, `publish = .next`, Node 22, functions dir         |
+| `netlify/functions/cron-usage.mjs`                | `15 2 * * *` → `GET /api/cron/usage`                             |
+| `netlify/functions/cron-subscription-renewal.mjs` | `0 2 * * *` → `GET /api/cron/subscription-renewal`               |
+| `netlify/functions/cron-webhook-deliveries.mjs`   | `30 2 * * *` → `GET /api/cron/webhook-deliveries`                |
+| `netlify/lib/cron.mjs`                            | Shared runner: `Authorization: Bearer $CRON_SECRET`, 9 s timeout |
+
+Scheduled Functions are a Netlify Functions feature, not a config block, so each
+schedule is its own function. They are **UTC**, same as `vercel.json`. Keep the
+two lists in sync if a schedule changes.
+
+## One-time Netlify setup
+
+1. **Import the repo** — Netlify auto-detects Next.js and installs
+   `@netlify/plugin-nextjs`. Leave "Build command" empty so `netlify.toml`
+   wins.
+2. **Environment variables** — Site configuration → Environment variables. Use
+   the same values as the Vercel project; Netlify exposes them to the build
+   _and_ to functions (one set, unlike Workers).
+
+   Required for the app to boot (`src/lib/env.ts` fails fast otherwise):
+   - `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`
+   - `POLAR_MODE`, `POLAR_ACCESS_TOKEN`, `POLAR_WEBHOOK_SECRET`,
+     `POLAR_SUCCESS_URL`
+   - `RESEND_API_KEY`, `EMAIL_FROM`
+   - `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`
+
+   Required for correct output (inlined at build time — a stale value ships):
+   - `NEXT_PUBLIC_ROOT_DOMAIN`, `NEXT_PUBLIC_APP_DOMAIN`, `NEXT_PUBLIC_BASE_URL`,
+     `NEXT_PUBLIC_APP_URL`, `NEXT_BASE_URL`, `NEXT_APP_URL`
+   - `NEXT_PUBLIC_CHROME_STORE_URL`, `NEXT_PUBLIC_ASSETS`, every
+     `NEXT_PUBLIC_*_PRICE_ID` / `_PRODUCT_ID`
+
+   Needed by features, not by boot:
+   - `CRON_SECRET` (required for the three scheduled functions)
+   - `GITHUB_CLIENT_ID/SECRET`, `GOOGLE_CLIENT_ID/SECRET`,
+     `LINK_PASSWORD_COOKIE_SECRET`, `QSTASH_*`, `TINYBIRD_*`, `INNGEST_*`,
+     `CLOUDFLARE_R2_*` (file uploads), `DATABASE_REPLICA_URL`
+
+3. **Domains** — add `slugy.co` as the primary domain, then each subdomain as a
+   domain alias: `www`, `app`, `bio`, `admin`, `api`, `webhook`. See
+   [Domains and custom domains](#domains-and-custom-domains) before planning
+   customer domains.
+4. **Deploy.** First build takes ~5 min (`next build` + Prisma generate + the
+   Next runtime).
+
+## Domains and custom domains
+
+The app routes by `Host` (`src/proxy.ts`), and the subdomain set is **fixed** —
+`app`, `bio`, `admin`, `api`, `webhook` under `NEXT_PUBLIC_ROOT_DOMAIN`. That
+matters because Netlify does **not** allow wildcard subdomains by default:
+
+- Wildcards (`*.slugy.co`) must be enabled by Netlify support, require Netlify
+  DNS or a custom wildcard certificate, and are only available on a **paid
+  team** ([Netlify support thread](https://answers.netlify.com/t/unable-to-get-wildcard-subdomains-working-on-free-plan-with-custom-domain/127021)).
+- You do not need them: six explicit aliases cover every host the app serves.
+
+**Custom domains for customers are the one real gap.** Customer provisioning
+(`src/lib/domain-utils.ts`, `src/app/api/workspace/[workspaceslug]/domains/route.ts`)
+calls the **Vercel Domains API** and tells customers to CNAME to
+`cname.vercel-dns.com`. On Netlify that flow still writes to the Vercel project,
+so:
+
+- Customers added while on Vercel keep working only while DNS points at Vercel.
+- Before switching hosts, add those domains to the Netlify site manually (Site
+  configuration → Domain management) and re-point their DNS.
+- Doing this automatically requires a Netlify implementation: `PATCH
+/api/v1/sites/{site_id}` with `custom_domain` / domain aliases, then poll
+  certificate state. Tracked in [cloudflare-deployment.md](./cloudflare-deployment.md#remaining-work)
+  (the same item is open for any non-Vercel host).
+
+## Cron caveats on Netlify
+
+Scheduled functions call the app's own `/api/cron/*` route, which is
+`withCronAuth`-protected (`Authorization: Bearer $CRON_SECRET`).
+
+- The runner aborts at 9 s, just under the default 10 s synchronous function
+  timeout. `/api/cron/usage` processes 100 workspaces per batch, so a large
+  tenant base may need chunking before it fits.
+- If `CRON_SECRET` is missing, the runner logs and returns 500 instead of
+  silently calling a 401 endpoint.
+
+## Switching between Vercel and Netlify
+
+Both hosts read the same Git repo, so a switch is **DNS plus env parity**, not a
+code change.
+
+**Before you switch (once, now):**
+
+1. Create the Netlify site, set every variable from the list above, add the six
+   domain aliases, deploy successfully, and smoke-test
+   `https://<site>.netlify.app`, then a `*.netlify.app` alias check with
+   `curl -H "Host: app.slugy.co"` (the proxy reads `Host`, so aliases must be
+   live before DNS moves).
+2. Keep `CRON_SECRET` identical on both hosts.
+3. Record current DNS TTLs — lower the `slugy.co` A/CNAME TTL to 300 s before
+   the first switch.
+
+**Vercel → Netlify:**
+
+1. Lower the TTL on `slugy.co` and the five subdomain records to 300 s.
+2. In Netlify, confirm the production deploy is green and `CRON_SECRET` is set.
+3. Point the apex and each subdomain at the Netlify site (Netlify DNS, or a
+   CNAME to `<site>.netlify.app`; apex needs ALIAS/ANAME or Netlify DNS).
+4. Verify: homepage 200, `app.slugy.co/login` 200, a short link redirect, one
+   cron function run from the Netlify UI.
+5. Disable the Vercel crons (or the project) so jobs do not run twice.
+
+**Netlify → Vercel:** the reverse. Re-add any customer domains created in the
+meantime to the Vercel project, re-point DNS, and re-enable `vercel.json` crons.
+
+**What does not survive a switch:**
+
+| Item                                | Behaviour on Netlify                                     |
+| ----------------------------------- | -------------------------------------------------------- |
+| ISR/page cache                      | Cold — pages re-render once; fine, just slower first hit |
+| Customer custom-domain provisioning | Vercel API only (see above)                              |
+| Server-side Sentry                  | Disabled since the Cloudflare migration; client SDK only |
+| Vercel Analytics / Speed Insights   | Vercel-only; use Netlify Analytics if needed             |
+
+## Netlify limits worth knowing
+
+- **Plan limits** change often — check `netlify.com/pricing`. The build takes
+  ~5 minutes (`next build` + `prisma generate` + the Next runtime), so build
+  minutes are the first thing to watch.
+- **Function timeout**: synchronous functions default to 10 s on the entry
+  tiers and can be raised on paid plans. The analytics export and the cron batch
+  routes are the ones to watch; `netlify/lib/cron.mjs` aborts at 9 s.
+- **Concurrent builds**: 1 on entry tiers, so a queued deploy waits for the
+  running one.
+
+## Troubleshooting
+
+- **`Error: Cannot find module '.next/standalone/...'`** — the Next runtime needs
+  `publish = ".next"` in `netlify.toml`; do not set it to `out`.
+- **Build fails with `prisma generate` / `PrismaConfigEnvError`** — fixed in
+  `prisma.config.ts` (offline commands use a placeholder URL); a build needs no
+  database credentials.
+- **Every page 500s with `Missing required env var: NEXT_PUBLIC_ROOT_DOMAIN`** —
+  the variable was missing at **build** time. `NEXT_PUBLIC_*` is inlined; set it
+  in Netlify env vars and redeploy (clearing the build cache).
+- **Scheduled function never runs** — schedules deploy only from the production
+  branch; check Site configuration → Functions → Scheduled functions for the
+  next run time, and that `CRON_SECRET` + `URL` exist.
+- **Plugin `@netlify/plugin-nextjs` internal error:
+  `ENOENT … .next/server/middleware.js.nft.json`** — an adapter bug that broke
+  Next 16 `proxy.ts` on early 5.x releases. Next 16.4.6 does emit that file
+  (`middleware.js.nft.json` is in `.next/server/`), so this only appears with an
+  old pinned adapter — remove the pin so Netlify installs the current version.
+- **Redirects loop between www and apex** — `www` must be a domain alias of the
+  same site so `next.config.ts` can 308 it to the apex.

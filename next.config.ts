@@ -1,4 +1,5 @@
 import { withSentryConfig } from "@sentry/nextjs";
+import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 
 const nextConfig: import("next").NextConfig = {
   reactCompiler: true,
@@ -168,8 +169,10 @@ export default isVercelBuild
     })
   : nextConfig;
 
-// Makes Cloudflare bindings available in `next dev` and keeps the adapter and
-// Next.js dev server in sync. No-op in production builds.
-import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
-
-initOpenNextCloudflareForDev();
+// Cloudflare Workers is no longer a deployment target (Vercel is primary,
+// Netlify is the standby) — see docs/netlify-deployment.md. The adapter stays
+// installed only so `next dev` can still expose Worker bindings locally; the
+// hook must not run on the Vercel or Netlify builders.
+if (process.env.NODE_ENV === "development") {
+  initOpenNextCloudflareForDev();
+}
