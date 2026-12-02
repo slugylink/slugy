@@ -330,33 +330,93 @@ export interface GeoData {
   region: string;
 }
 
+interface NetlifyGeo {
+  city?: string;
+  country?: { code?: string; name?: string };
+  subdivision?: { code?: string; name?: string };
+  latitude?: number;
+  longitude?: number;
+  timezone?: string;
+}
+
+/**
+ * Netlify does not send one header per field: it sends the whole geolocation
+ * object as base64-encoded JSON in `x-nf-geo` (the same object Edge Functions
+ * expose as `context.geo`). Decoding is best-effort — a malformed header must
+ * never break a redirect.
+ */
+function decodeBase64(value: string): string {
+  if (typeof atob === "function") return atob(value);
+  // Node without a global `atob` (older runtimes, tests).
+  return Buffer.from(value, "base64").toString("utf8");
+}
+
+function parseNetlifyGeo(headers: Headers): NetlifyGeo | null {
+  const raw = headers.get("x-nf-geo")?.trim();
+  if (!raw) return null;
+
+  // Netlify base64-encodes the JSON. Some proxies URL-escape the header, so
+  // try the unescaped form as a second candidate.
+  const candidates = [raw];
+  try {
+    const unescaped = decodeURIComponent(raw);
+    if (unescaped !== raw) candidates.push(unescaped);
+  } catch {
+    // Not URL-escaped — keep the raw value only.
+  }
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(decodeBase64(candidate)) as unknown;
+      if (parsed && typeof parsed === "object") return parsed as NetlifyGeo;
+    } catch {
+      // Try the next candidate.
+    }
+  }
+
+  return null;
+}
+
+/** Netlify sends the city as plain text, not percent-encoded. */
+function plainCity(value: string | undefined): string {
+  const trimmed = value?.trim();
+  return trimmed || UNKNOWN_GEO_VALUE;
+}
+
 /**
  * Single source of truth for visitor geolocation.
  *
- * Important: when Cloudflare proxies in front of Vercel, Vercel's
- * `x-vercel-ip-*` headers describe Cloudflare's edge PoP — not the visitor.
- * So behind Cloudflare (`cf-ray` present) we only trust Cloudflare headers
- * and derive the rest, instead of storing a confidently-wrong city.
+ * Order matters:
+ * - Cloudflare in front (`cf-ray`) wins, because `x-vercel-ip-*` then describes
+ *   Cloudflare's PoP rather than the visitor.
+ * - Netlify (`x-nf-geo`, base64 JSON) is next — it is the current host.
+ * - Vercel's per-field headers are the fallback for the old deployment.
  */
 export function getGeoData(req: NextRequest): GeoData {
   const headers = req.headers;
   const hasCloudflare = Boolean(headers.get("cf-ray"));
+  const netlifyGeo = hasCloudflare ? null : parseNetlifyGeo(headers);
 
   const country = normalizeCountry(
     headers.get("cf-ipcountry") ??
+      netlifyGeo?.country?.code ??
       (hasCloudflare ? null : headers.get("x-vercel-ip-country")),
   );
 
-  const city = decodeCity(
-    headers.get("cf-ipcity") ??
-      (hasCloudflare ? null : headers.get("x-vercel-ip-city")),
-  );
+  const city = netlifyGeo?.city
+    ? plainCity(netlifyGeo.city)
+    : decodeCity(
+        headers.get("cf-ipcity") ??
+          (hasCloudflare ? null : headers.get("x-vercel-ip-city")),
+      );
 
   const continent = normalizeContinent(headers.get("cf-ipcontinent"), country);
 
   const region =
     (
       headers.get("cf-region") ??
+      netlifyGeo?.subdivision?.name ??
+      netlifyGeo?.subdivision?.code ??
       (hasCloudflare ? null : headers.get("x-vercel-ip-country-region")) ??
       ""
     ).trim() || UNKNOWN_GEO_VALUE;

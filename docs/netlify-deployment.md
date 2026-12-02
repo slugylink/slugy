@@ -21,6 +21,7 @@ application code.
 | Middleware | `src/proxy.ts` (Node.js runtime)        | same — bundled as a Node middleware handler, not edge        |
 | Images     | `next/image` optimizer                  | Netlify Image CDN via the Next runtime                       |
 | Crons      | `vercel.json` → `crons`                 | `netlify/functions/cron-*.mjs` (Scheduled Functions)         |
+| Geo        | `x-vercel-ip-*` headers                 | `x-nf-geo` (base64 JSON) — see below                         |
 | Limits     | Hobby cap: function GB-hours, edge reqs | Credit-based Starter plan — check current pricing            |
 
 Netlify supports Next.js 13.5+ — including **Next 16, Turbopack and the React
@@ -125,6 +126,26 @@ issues the certificate on its own. Netlify has no ownership TXT record, so the
   concurrent **Add Domain** clicks can race. The API already serialises per
   workspace via the quota transaction, but cross-tenant concurrency is possible;
   retry a failed add.
+
+## Geolocation
+
+Click analytics groups by country / city / continent, and the source of that data
+is platform-specific. [`src/lib/analytics/geo.ts`](../src/lib/analytics/geo.ts)
+reads, in order:
+
+1. Cloudflare headers (`cf-ipcountry`, `cf-ipcity`, `cf-ipcontinent`) when
+   `cf-ray` is present — those are authoritative when Cloudflare proxies.
+2. **Netlify's `x-nf-geo`** — a single base64-encoded JSON object
+   (`{ city, country: { code, name }, subdivision, latitude, longitude,
+timezone }`), the same object Edge Functions expose as `context.geo`. There
+   are no per-field headers, so a missing parser shows every click as
+   "Unknown".
+3. Vercel's `x-vercel-ip-*` headers, kept for the old deployment.
+
+If clicks start landing in "Unknown" again after a host change, dump the request
+headers at the redirect path — the tell-tale is whether `x-nf-geo` /
+`x-vercel-ip-country` / `cf-ipcountry` is present at all. Existing rows stay
+"Unknown" (geo is resolved at click time and not backfilled).
 
 ## Cron caveats on Netlify
 
