@@ -1,4 +1,6 @@
 import type { NextRequest } from "next/server";
+import { lookupIpGeo } from "@/lib/analytics/geo-lookup";
+import { getClientIp } from "@/lib/middleware/client-ip";
 
 export const UNKNOWN_GEO_VALUE = "unknown";
 
@@ -384,15 +386,13 @@ function plainCity(value: string | undefined): string {
 }
 
 /**
- * Single source of truth for visitor geolocation.
- *
- * Order matters:
+ * Header-only geolocation, in priority order:
  * - Cloudflare in front (`cf-ray`) wins, because `x-vercel-ip-*` then describes
  *   Cloudflare's PoP rather than the visitor.
  * - Netlify (`x-nf-geo`, base64 JSON) is next — it is the current host.
  * - Vercel's per-field headers are the fallback for the old deployment.
  */
-export function getGeoData(req: NextRequest): GeoData {
+function readHeaderGeo(req: NextRequest): GeoData {
   const headers = req.headers;
   const hasCloudflare = Boolean(headers.get("cf-ray"));
   const netlifyGeo = hasCloudflare ? null : parseNetlifyGeo(headers);
@@ -422,4 +422,33 @@ export function getGeoData(req: NextRequest): GeoData {
     ).trim() || UNKNOWN_GEO_VALUE;
 
   return { country, city, continent, region };
+}
+
+/**
+ * Single source of truth for visitor geolocation.
+ *
+ * Platform headers are tried first. When none of them carries a country — the
+ * normal case for Next.js middleware on Netlify, where `context.geo` is not
+ * exposed to the middleware — the visitor IP is resolved through
+ * `lookupIpGeo()` (cached in Redis for 30 days).
+ */
+export async function getGeoData(req: NextRequest): Promise<GeoData> {
+  const fromHeaders = readHeaderGeo(req);
+  if (fromHeaders.country !== UNKNOWN_GEO_VALUE) return fromHeaders;
+
+  const ip = getClientIp(req.headers, "");
+  if (!ip) return fromHeaders;
+
+  const lookup = await lookupIpGeo(ip);
+  if (!lookup?.countryCode) return fromHeaders;
+
+  const country = normalizeCountry(lookup.countryCode);
+  if (country === UNKNOWN_GEO_VALUE) return fromHeaders;
+
+  return {
+    country,
+    city: plainCity(lookup.city),
+    continent: normalizeContinent(lookup.continentCode ?? null, country),
+    region: (lookup.region ?? "").trim() || UNKNOWN_GEO_VALUE,
+  };
 }

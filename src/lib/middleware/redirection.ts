@@ -1,4 +1,4 @@
-import { waitUntil } from "@/lib/background";
+﻿import { waitUntil } from "@/lib/background";
 import { NextRequest, NextResponse, userAgent } from "next/server";
 import { getLink } from "./get-link";
 import { detectTrigger } from "./detect-trigger";
@@ -173,7 +173,7 @@ function attachSlugyIdCookie(response: NextResponse, clickId: string): void {
 }
 
 function createSafeRedirect(url: string, fallbackUrl: string): NextResponse {
-  // Per-viewer redirects — never cache shared; vary on the choosing agent.
+  // Per-viewer redirects â€” never cache shared; vary on the choosing agent.
   const noStore = (response: NextResponse): NextResponse => {
     response.headers.set("Cache-Control", "private, no-store, max-age=0");
     response.headers.set("Vary", "User-Agent");
@@ -266,20 +266,20 @@ async function checkAnalyticsRateLimit(
   }
 }
 
-// Shared IP helper so rate limiting and analytics agree behind CF → Vercel.
+// Shared IP helper so rate limiting and analytics agree behind CF â†’ Vercel.
 function getIpAddress(req: NextRequest): string {
   return getClientIp(req.headers, UNKNOWN_VALUE);
 }
 
-function buildAnalyticsData(
+async function buildAnalyticsData(
   req: NextRequest,
   trigger: string,
   destinationUrl: string,
-): AnalyticsData {
+): Promise<AnalyticsData> {
   const ua = userAgent(req);
   const uaString = req.headers.get("user-agent") ?? "";
-  const geoData = getGeoData(req);
-  // Referer priority: ?ref= (?via=/?source=) → header → utm_source → Direct.
+  const geoData = await getGeoData(req);
+  // Referer priority: ?ref= (?via=/?source=) â†’ header â†’ utm_source â†’ Direct.
   // The utm_source fallback covers in-app browsers that send no Referer.
   const params = req.nextUrl.searchParams;
   const refParam =
@@ -384,11 +384,11 @@ async function trackAnalytics(
 ): Promise<void> {
   try {
     const timestamp = new Date().toISOString();
-    const analytics = buildAnalyticsData(req, trigger, url);
+    const analytics = await buildAnalyticsData(req, trigger, url);
     const utmParams = extractUTMParams(req.nextUrl.toString(), url);
     const finalDomain = domain || DEFAULT_DOMAIN;
 
-    // slugy_click_events has no `region` column — unknown columns 400 the
+    // slugy_click_events has no `region` column â€” unknown columns 400 the
     // ingest, so region flows to Prisma via the Redis batch instead.
     const cachedData: CachedAnalyticsData = {
       linkId,
@@ -429,7 +429,7 @@ async function trackAnalytics(
       timestamp,
     };
 
-    // Must wrap in waitUntil — never nest it after awaits.
+    // Must wrap in waitUntil â€” never nest it after awaits.
     await Promise.allSettled([
       sendLinkClickEvent({
         timestamp,
@@ -517,7 +517,7 @@ async function ensureTinybirdLinkMetadata(input: {
       });
       sent = true;
     } catch (sendError) {
-      // No retry here — the lock release below lets the next click retry.
+      // No retry here â€” the lock release below lets the next click retry.
       console.error("[Tinybird Metadata Error]", sendError);
       return;
     } finally {
@@ -530,7 +530,7 @@ async function ensureTinybirdLinkMetadata(input: {
     }
     return;
   } catch {
-    // Redis down — write anyway; ReplacingMergeTree collapses duplicates.
+    // Redis down â€” write anyway; ReplacingMergeTree collapses duplicates.
   }
 
   await sendLinkMetadata({
@@ -560,7 +560,7 @@ export async function URLRedirects(
     const linkData = await getLink(shortCode, cookieHeader, origin, domain);
 
     if (!linkData.success) {
-      // Misses are cheap but unbounded enumeration isn't — throttle miss-heavy viewers.
+      // Misses are cheap but unbounded enumeration isn't â€” throttle miss-heavy viewers.
       if (linkData.error === "Link not found") {
         const missLimit = await checkRedirectMissRateLimit(getIpAddress(req));
         if (!missLimit.success) {
@@ -595,7 +595,7 @@ export async function URLRedirects(
     }
 
     if (linkData.url && linkData.linkId && linkData.workspaceId) {
-      const geoData = getGeoData(req);
+      const geoData = await getGeoData(req);
       const destinationUrl = resolveTargetUrl({
         defaultUrl: linkData.url,
         geo: linkData.geo,
@@ -629,7 +629,7 @@ export async function URLRedirects(
         : baseRedirectUrl;
 
       // Humans only (skip bots + prefetch). waitUntil must register before
-      // the 302 returns — a bare async after Redis freezes on Vercel.
+      // the 302 returns â€” a bare async after Redis freezes on Vercel.
       if (!isBot && trigger !== "prefetch") {
         const bioLinkId = req.nextUrl.searchParams.get("bio")?.trim() || null;
         waitUntil(

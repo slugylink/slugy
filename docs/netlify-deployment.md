@@ -131,21 +131,44 @@ issues the certificate on its own. Netlify has no ownership TXT record, so the
 
 Click analytics groups by country / city / continent, and the source of that data
 is platform-specific. [`src/lib/analytics/geo.ts`](../src/lib/analytics/geo.ts)
-reads, in order:
+reads headers first, in this order:
 
 1. Cloudflare headers (`cf-ipcountry`, `cf-ipcity`, `cf-ipcontinent`) when
    `cf-ray` is present — those are authoritative when Cloudflare proxies.
 2. **Netlify's `x-nf-geo`** — a single base64-encoded JSON object
    (`{ city, country: { code, name }, subdivision, latitude, longitude,
-timezone }`), the same object Edge Functions expose as `context.geo`. There
-   are no per-field headers, so a missing parser shows every click as
-   "Unknown".
+timezone }`), the same object Edge Functions expose as `context.geo`.
 3. Vercel's `x-vercel-ip-*` headers, kept for the old deployment.
 
-If clicks start landing in "Unknown" again after a host change, dump the request
-headers at the redirect path — the tell-tale is whether `x-nf-geo` /
-`x-vercel-ip-country` / `cf-ipcountry` is present at all. Existing rows stay
-"Unknown" (geo is resolved at click time and not backfilled).
+**Why the header alone is not enough:** a short-link click is recorded in Next.js
+**middleware**, which Netlify runs as a _framework-generated_ edge function.
+Framework edge functions execute **before** user edge functions
+([processing order](https://docs.netlify.com/build/edge-functions/declarations/#declaration-processing-order)),
+so a custom edge function cannot inject `context.geo` into that request, and the
+Next runtime does not forward `context.geo` itself. Depending on the invocation
+type, `x-nf-geo` may not be present at all.
+
+So when no header yields a country,
+[`src/lib/analytics/geo-lookup.ts`](../src/lib/analytics/geo-lookup.ts) resolves
+it from the visitor IP:
+
+| Variable              | Default            | Purpose                                                                                      |
+| --------------------- | ------------------ | -------------------------------------------------------------------------------------------- |
+| `GEO_LOOKUP_URL`      | `https://ipwho.is` | Any provider exposing `GET <base>/<ip>` → `country_code`, `city`, `region`, `continent_code` |
+| `GEO_LOOKUP_DISABLED` | unset              | `1` turns the IP lookup off (unknown geo stays unknown)                                      |
+
+Results are cached in Upstash Redis for **30 days per IP** (`geo:ip:v1:<ip>`), so
+the external request happens once per visitor, not once per click. If Redis is
+unavailable the lookup still runs, just uncached.
+
+> **Privacy:** the fallback sends the visitor IP to the lookup provider. That is
+> a new sub-processor and should be reflected in the privacy policy and in the
+> list of third parties — or set `GEO_LOOKUP_DISABLED=1` and put the site behind
+> a proxy that adds `cf-ipcountry` (Cloudflare proxy in front of Netlify is the
+> usual way to get country codes for free).
+
+Existing rows stay "Unknown": geo is resolved at click time and never
+backfilled.
 
 ## Cron caveats on Netlify
 
