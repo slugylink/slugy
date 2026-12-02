@@ -3,6 +3,8 @@ import PricingPageClient from "./page-client";
 import PricingFaq from "./faq-section";
 import PricingDetailContent from "./detail-content";
 import { plans } from "@/constants/data/price";
+import { JsonLd } from "@/components/seo/json-ld";
+import { breadcrumbJsonLd, webPageJsonLd } from "@/lib/seo/json-ld";
 
 export const metadata: Metadata = {
   title: "Pricing — Short Links with Revenue Analytics",
@@ -64,6 +66,20 @@ export default function PricingPage() {
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(productJsonLd) }}
+      />
+      <JsonLd
+        data={webPageJsonLd({
+          path: "/pricing",
+          name: "Pricing",
+          description:
+            "Slugy pricing: free tier plus Pro, Growth and Premium plans with links, tracked clicks, domains and team seats.",
+        })}
+      />
+      <JsonLd
+        data={breadcrumbJsonLd([
+          { name: "Home", path: "/" },
+          { name: "Pricing", path: "/pricing" },
+        ])}
       />
       <PricingPageClient />
       <PricingDetailContent />

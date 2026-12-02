@@ -45,6 +45,7 @@ export async function POST(
       select: {
         id: true,
         slug: true,
+        domain: true,
         url: true,
         createdAt: true,
         tags: {
@@ -84,16 +85,26 @@ export async function POST(
       console.error("[Bulk Delete] Quota release failed:", error),
     );
 
-    // Invalidate cache for all deleted links
-    const slugs = links.map((link) => link.slug);
-    await invalidateLinkCacheBatch(slugs);
+    // Invalidate per domain: custom-domain links are cached under their own
+    // host, so invalidating only the default domain left them redirecting.
+    const byDomain = new Map<string, string[]>();
+    for (const link of links) {
+      const list = byDomain.get(link.domain) ?? [];
+      list.push(link.slug);
+      byDomain.set(link.domain, list);
+    }
+    await Promise.all(
+      Array.from(byDomain.entries()).map(([domain, slugs]) =>
+        invalidateLinkCacheBatch(slugs, domain),
+      ),
+    );
 
     // Mark links as deleted in Tinybird (non-blocking)
     links.forEach((link) => {
       if (workspace.workspace) {
         const linkData = {
           id: link.id,
-          domain: "slugy.co",
+          domain: link.domain,
           slug: link.slug,
           url: link.url,
           workspaceId: workspace.workspace.id,

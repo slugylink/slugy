@@ -10,6 +10,8 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription } from "@/components/ui/card";
+import { JsonLd } from "@/components/seo/json-ld";
+import { breadcrumbJsonLd, webPageJsonLd } from "@/lib/seo/json-ld";
 
 export const metadata: Metadata = {
   title: "Features — Conversion Tracking & Custom Domains | Slugy",
@@ -108,6 +110,21 @@ const jsonLd = {
 export default function FeaturesPage() {
   return (
     <main className="mt-[65px] min-h-screen">
+      <JsonLd
+        data={webPageJsonLd({
+          path: "/features",
+          name: "Features",
+          type: "CollectionPage",
+          description:
+            "Link shortener capabilities: branded links, click/lead/sales analytics, QR codes, custom domains and team workspaces.",
+        })}
+      />
+      <JsonLd
+        data={breadcrumbJsonLd([
+          { name: "Home", path: "/" },
+          { name: "Features", path: "/features" },
+        ])}
+      />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}

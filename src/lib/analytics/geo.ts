@@ -425,6 +425,18 @@ function readHeaderGeo(req: NextRequest): GeoData {
 }
 
 /**
+ * Header-only geolocation for latency-sensitive paths.
+ *
+ * `getGeoData()` may perform an IP lookup (a network call) when no platform
+ * header carries a country. The redirect path only needs a country when the
+ * link actually has geo targets, so it uses this variant instead and lets the
+ * background analytics task pay for the lookup.
+ */
+export function getGeoDataFromHeaders(req: NextRequest): GeoData {
+  return readHeaderGeo(req);
+}
+
+/**
  * Single source of truth for visitor geolocation.
  *
  * Platform headers are tried first. When none of them carries a country — the

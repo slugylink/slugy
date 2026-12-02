@@ -7,6 +7,14 @@ import { withCronAuth } from "@/lib/cron-auth";
 const BATCH_SIZE = 100;
 
 /**
+ * How long a lapsed paid period is tolerated before the row is force-ended.
+ * Renewal webhooks regularly land minutes after `periodEnd` (Polar retries), so
+ * ending rows immediately would downgrade customers on renewal day; but a
+ * missed delivery must not leave someone on Pro forever either.
+ */
+const GRACE_MS = 24 * 60 * 60 * 1000;
+
+/**
  * Ends canceled Pro subscriptions whose paid period has elapsed.
  * Downgrades limits to Basic so unpaid Pro caps cannot linger.
  */
@@ -17,18 +25,21 @@ async function handler() {
     );
 
     const now = new Date();
+    const graceCutoff = new Date(now.getTime() - GRACE_MS);
     let expiredTotal = 0;
     let cursor: string | undefined;
 
-    // Cursor pagination — skip+mutate would skip rows as the result set shrinks.
+    // Cursor pagination â€” skip+mutate would skip rows as the result set shrinks.
     for (;;) {
       const batch = await db.subscription.findMany({
         take: BATCH_SIZE,
         ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
         where: {
           status: "active",
-          periodEnd: { lte: now },
-          cancelAtPeriodEnd: true,
+          OR: [
+            { cancelAtPeriodEnd: true, periodEnd: { lte: now } },
+            { cancelAtPeriodEnd: false, periodEnd: { lte: graceCutoff } },
+          ],
         },
         orderBy: { id: "asc" },
         select: {

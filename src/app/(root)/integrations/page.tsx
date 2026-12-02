@@ -4,6 +4,7 @@ import Image from "next/image";
 import { Button } from "@/components/ui/button";
 import { ArrowRight, Check } from "lucide-react";
 import { brandFor } from "@/lib/integrations/branding";
+import { absoluteUrl } from "@/lib/seo/json-ld";
 
 export const metadata: Metadata = {
   title: "Integrations — Slack, Zapier, Shopify, Stripe, WordPress & More",
@@ -152,12 +153,17 @@ const jsonLd = {
     {
       "@type": "BreadcrumbList",
       itemListElement: [
-        { "@type": "ListItem", position: 1, name: "Home", item: "/" },
+        {
+          "@type": "ListItem",
+          position: 1,
+          name: "Home",
+          item: absoluteUrl("/"),
+        },
         {
           "@type": "ListItem",
           position: 2,
           name: "Integrations",
-          item: "/integrations",
+          item: absoluteUrl("/integrations"),
         },
       ],
     },

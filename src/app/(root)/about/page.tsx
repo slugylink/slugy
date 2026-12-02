@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { JsonLd } from "@/components/seo/json-ld";
+import { breadcrumbJsonLd, webPageJsonLd } from "@/lib/seo/json-ld";
 
 export const metadata: Metadata = {
   title: "About Slugy — Open-Source Link Analytics",
@@ -45,6 +47,21 @@ const jsonLd = {
 export default function AboutPage() {
   return (
     <main className="mx-auto mt-[120px] min-h-[50vh] w-full max-w-3xl px-4 pb-20">
+      <JsonLd
+        data={webPageJsonLd({
+          path: "/about",
+          name: "About Slugy",
+          type: "AboutPage",
+          description:
+            "Who builds Slugy, why the project is open source, and how the platform is run.",
+        })}
+      />
+      <JsonLd
+        data={breadcrumbJsonLd([
+          { name: "Home", path: "/" },
+          { name: "About", path: "/about" },
+        ])}
+      />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}

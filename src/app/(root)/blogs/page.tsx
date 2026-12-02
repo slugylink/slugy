@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { getAllPosts } from "@/content/blogs";
+import { JsonLd } from "@/components/seo/json-ld";
+import { breadcrumbJsonLd, webPageJsonLd } from "@/lib/seo/json-ld";
 
 export const metadata: Metadata = {
   title: "Blog — Link Analytics & Conversion Guides",
@@ -64,6 +66,21 @@ export default function BlogsPage() {
 
   return (
     <main className="mx-auto mt-[120px] min-h-[50vh] w-full max-w-3xl px-4 pb-20">
+      <JsonLd
+        data={webPageJsonLd({
+          path: "/blogs",
+          name: "Blog",
+          type: "CollectionPage",
+          description:
+            "Guides on link management, attribution, UTM tracking and conversion analytics.",
+        })}
+      />
+      <JsonLd
+        data={breadcrumbJsonLd([
+          { name: "Home", path: "/" },
+          { name: "Blog", path: "/blogs" },
+        ])}
+      />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}

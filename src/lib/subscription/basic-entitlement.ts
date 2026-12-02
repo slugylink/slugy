@@ -1,4 +1,5 @@
 import { db } from "@/server/db";
+import { Prisma } from "@prisma/client";
 import { syncUserLimits } from "@/lib/subscription/limits-sync";
 import { ensureFreePlanRow } from "@/lib/subscription/free-entitlement";
 import { isLifetimeBillingPeriod } from "@/lib/subscription/reconcile";
@@ -190,6 +191,25 @@ export async function downgradeToBasicLimits(input: {
       periodEnd,
       cancelAtPeriodEnd: false,
       canceledAt: null,
+    },
+  });
+
+  // Paid link features must stop applying once the plan is gone: geo routing and
+  // link expiry are evaluated at redirect time with no plan check, so leaving
+  // them on would let a lapsed workspace keep Pro behaviour forever.
+  // Password protection is intentionally NOT removed — clearing it would turn
+  // previously protected links public.
+  await db.link.updateMany({
+    where: {
+      workspace: { userId: existing.referenceId },
+      deletedAt: null,
+      OR: [{ geo: { not: Prisma.DbNull } }, { expiresAt: { not: null } }],
+    },
+    data: {
+      geo: Prisma.DbNull,
+      expiresAt: null,
+      expiredUrl: null,
+      expirationUrl: null,
     },
   });
 

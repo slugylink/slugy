@@ -20,7 +20,7 @@ import {
   type CachedClickAttribution,
 } from "@/lib/leads/click-cache";
 import { resolveReferer } from "@/lib/analytics/referrer";
-import { getGeoData } from "@/lib/analytics/geo";
+import { getGeoData, getGeoDataFromHeaders } from "@/lib/analytics/geo";
 import {
   SLUGY_ID_COOKIE,
   SLUGY_ID_COOKIE_MAX_AGE,
@@ -595,7 +595,14 @@ export async function URLRedirects(
     }
 
     if (linkData.url && linkData.linkId && linkData.workspaceId) {
-      const geoData = await getGeoData(req);
+      // Only pay for the IP lookup when the link actually has geo targets; the
+      // background analytics task resolves geo separately.
+      const hasGeoTargets = Boolean(
+        linkData.geo && Object.keys(linkData.geo).length > 0,
+      );
+      const geoData = hasGeoTargets
+        ? await getGeoData(req)
+        : getGeoDataFromHeaders(req);
       const destinationUrl = resolveTargetUrl({
         defaultUrl: linkData.url,
         geo: linkData.geo,

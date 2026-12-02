@@ -40,6 +40,25 @@ export async function handleCustomDomainRequest(
     if (tempRedirect) return tempRedirect;
   }
 
+  // Custom domains had no throttle: every miss costs a Neon query, so a
+  // customer domain could be enumerated cheaply. Same limiter as the apex path.
+  if (process.env.NODE_ENV !== "development") {
+    const { checkRedirectRateLimit } = await import("./rate-limit");
+    const { getClientIp } = await import("./client-ip");
+    const limit = await checkRedirectRateLimit(getClientIp(req.headers));
+    if (!limit.success) {
+      return new NextResponse("Too many requests", {
+        status: 429,
+        headers: {
+          "Retry-After": Math.max(
+            1,
+            Math.ceil((limit.reset - Date.now()) / 1000),
+          ).toString(),
+        },
+      });
+    }
+  }
+
   // Single lookup: Redis → Neon (slug + custom domain join inside getLink)
   const redirect = await URLRedirects(req, shortCode, hostNoPort);
   if (redirect) return redirect;

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Check } from "lucide-react";
+import { absoluteUrl } from "@/lib/seo/json-ld";
 
 export const metadata: Metadata = {
   title: "Link-in-Bio Pages on Your Domain | Slugy",
@@ -89,18 +90,23 @@ const jsonLd = {
     {
       "@type": "BreadcrumbList",
       itemListElement: [
-        { "@type": "ListItem", position: 1, name: "Home", item: "/" },
+        {
+          "@type": "ListItem",
+          position: 1,
+          name: "Home",
+          item: absoluteUrl("/"),
+        },
         {
           "@type": "ListItem",
           position: 2,
           name: "Features",
-          item: "/features",
+          item: absoluteUrl("/features"),
         },
         {
           "@type": "ListItem",
           position: 3,
           name: "Bio Links",
-          item: "/features/bio-links",
+          item: absoluteUrl("/features/bio-links"),
         },
       ],
     },

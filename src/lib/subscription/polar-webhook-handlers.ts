@@ -4,6 +4,14 @@ import {
   syncUserLimits,
   revalidateSubscriptionCache,
 } from "@/lib/subscription/limits-sync";
+import {
+  BASIC_PLAN,
+  GROWTH_PLAN,
+  PREMIUM_PLAN,
+  PRO_PLAN,
+  toPlanSeed,
+  type Plan as PlanSeed,
+} from "@/constants/data/price";
 import { polarClient } from "@/lib/polar";
 import {
   activateBasicEntitlement,
@@ -17,6 +25,42 @@ import {
 } from "@/lib/subscription/reconcile";
 
 export const LOG_PREFIX = "[Polar]";
+
+/**
+ * Plan rows are normally seeded by `prisma db seed`, but a fresh or partially
+ * seeded database must not swallow a real payment. When a webhook resolves a
+ * plan type that has no row, create it from the code constants (the same
+ * fallback `ensureFreePlanRow` uses for Free).
+ */
+const PLAN_SEEDS: Partial<Record<PlanType, PlanSeed>> = {
+  basic: BASIC_PLAN,
+  pro: PRO_PLAN,
+  growth: GROWTH_PLAN,
+  premium: PREMIUM_PLAN,
+};
+
+async function ensurePlanRow(planType: PlanType) {
+  const existing = await db.plan.findFirst({ where: { planType } });
+  if (existing) return existing;
+
+  const seed = PLAN_SEEDS[planType];
+  if (!seed) return null;
+
+  console.warn(
+    `${LOG_PREFIX} Plan row missing for "${planType}" — creating it from code constants`,
+  );
+  try {
+    return await db.plan.create({ data: toPlanSeed(seed) });
+  } catch {
+    // Concurrent webhook created it first.
+    return db.plan.findFirst({ where: { planType } });
+  }
+}
+
+async function ensurePlanForSubscription(sub: PolarSubscription) {
+  const planType = getPlanTypeByProductName(sub.product?.name);
+  return planType ? ensurePlanRow(planType as PlanType) : null;
+}
 
 export type PolarWebhookEventType =
   | "order.created"
@@ -552,7 +596,8 @@ async function handleSubscriptionCreated(sub: PolarSubscription) {
     console.error(`${LOG_PREFIX} No user ID in subscription metadata`);
     return;
   }
-  const plan = await resolvePlanForSubscription(sub);
+  let plan = await resolvePlanForSubscription(sub);
+  if (!plan) plan = await ensurePlanForSubscription(sub);
   if (!plan) {
     console.error(
       `${LOG_PREFIX} Plan not found for subscription:`,
@@ -729,7 +774,8 @@ async function handleSubscriptionActive(sub: PolarSubscription) {
       console.error(`${LOG_PREFIX} Cannot create subscription - no user ID`);
       return;
     }
-    const plan = await resolvePlanForSubscription(sub);
+    let plan = await resolvePlanForSubscription(sub);
+    if (!plan) plan = await ensurePlanForSubscription(sub);
     if (!plan) {
       console.error(
         `${LOG_PREFIX} Cannot create subscription - plan not found for price:`,

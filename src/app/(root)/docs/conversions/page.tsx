@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Check } from "lucide-react";
+import { absoluteUrl } from "@/lib/seo/json-ld";
 
 export const metadata: Metadata = {
   title: "Conversion Tracking API — POST /api/leads_track | Slugy Docs",
@@ -69,13 +70,23 @@ const jsonLd = {
     {
       "@type": "BreadcrumbList",
       itemListElement: [
-        { "@type": "ListItem", position: 1, name: "Home", item: "/" },
-        { "@type": "ListItem", position: 2, name: "Docs", item: "/docs" },
+        {
+          "@type": "ListItem",
+          position: 1,
+          name: "Home",
+          item: absoluteUrl("/"),
+        },
+        {
+          "@type": "ListItem",
+          position: 2,
+          name: "Docs",
+          item: absoluteUrl("/docs"),
+        },
         {
           "@type": "ListItem",
           position: 3,
           name: "Conversions API",
-          item: "/docs/conversions",
+          item: absoluteUrl("/docs/conversions"),
         },
       ],
     },

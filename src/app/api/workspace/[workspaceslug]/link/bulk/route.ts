@@ -10,7 +10,7 @@ import { validateUrlSafety } from "@/server/actions/url-scan";
 import { sendLinkMetadata } from "@/lib/tinybird/slugy-links-metadata";
 import { waitUntil } from "@/lib/background";
 import { jsonWithETag } from "@/lib/http";
-import { ensureCurrentUsageRecord } from "@/lib/usage/current-usage";
+import { refundLinkQuota, reserveLinkQuota } from "@/lib/usage/quota";
 import { canUsePremiumLinkFeatures } from "@/lib/subscription/entitlements";
 
 const nanoid = customAlphabet(
@@ -228,7 +228,7 @@ export async function POST(
       });
     });
 
-    // Pre-check slug conflicts scoped to (slug, domain) — slugs are only
+    // Pre-check slug conflicts scoped to (slug, domain) Ã¢â‚¬” slugs are only
     // unique per domain, so a global slug check would false-positive.
     if (valid.length > 0) {
       const existing = await db.link.findMany({
@@ -342,6 +342,37 @@ export async function POST(
         );
       }
 
+      // The pre-check above compared against a snapshot taken before the URL
+      // safety scans, so concurrent imports could each pass it. Reserve the
+      // batch atomically on the quota row; only insert what was reserved.
+      const reservation = await reserveLinkQuota({
+        workspaceId: workspaceCheck.workspace.id,
+        ownerUserId: workspaceCheck.ownerUserId ?? session.user.id,
+        maxLinks: workspaceCheck.maxLinks,
+        count: valid.length,
+      });
+
+      if (!reservation.ok) {
+        return jsonWithETag(
+          req,
+          {
+            error:
+              "Link limit would be exceeded by this request. Reduce the batch size or upgrade your plan.",
+            limitInfo: {
+              currentLinks: reservation.currentLinks,
+              maxLinks: workspaceCheck.maxLinks,
+              planType: workspaceCheck.planType,
+              attemptedToCreate: valid.length,
+              allowedToCreate: Math.max(
+                0,
+                workspaceCheck.maxLinks - reservation.currentLinks,
+              ),
+            },
+          },
+          { status: 403 },
+        );
+      }
+
       // Batched insert: 1 createMany + 1 findMany instead of N
       // sequential creates holding the tx open for 100 roundtrips.
       // Pre-check above removed known conflicts; concurrent races land in
@@ -419,22 +450,21 @@ export async function POST(
         }
       });
 
+      // Rows rejected as duplicate slugs never became links — return the quota
+      // they reserved. The monthly counter was already incremented by
+      // `reserveLinkQuota`, so only the live-links counter moves here.
+      if (created.length < valid.length) {
+        await refundLinkQuota({
+          workspaceId: workspaceCheck.workspace.id,
+          ownerUserId: workspaceCheck.ownerUserId ?? session.user.id,
+          count: valid.length - created.length,
+        });
+      }
+
       if (created.length > 0) {
-        await db.$transaction(async (tx) => {
-          const currentUsage = await ensureCurrentUsageRecord(tx, {
-            workspaceId: workspaceCheck.workspace.id,
-            userId: workspaceCheck.ownerUserId ?? session.user.id,
-          });
-          await Promise.all([
-            tx.workspace.update({
-              where: { id: workspaceCheck.workspace.id },
-              data: { linksUsage: { increment: created.length } },
-            }),
-            tx.usage.update({
-              where: { id: currentUsage.id },
-              data: { linksCreated: { increment: created.length } },
-            }),
-          ]);
+        await db.workspace.update({
+          where: { id: workspaceCheck.workspace.id },
+          data: { linksUsage: { increment: created.length } },
         });
 
         const byDomain = new Map<string, string[]>();

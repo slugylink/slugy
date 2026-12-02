@@ -2,6 +2,9 @@ import { db } from "@/server/db";
 import { syncUserLimits } from "@/lib/subscription/limits-sync";
 import { FREE_PLAN, toPlanSeed } from "@/constants/data/price";
 
+/** Plans that must never be replaced by a self-heal Free row. */
+const PAID_PLAN_TYPES = new Set(["basic", "pro", "growth", "premium"]);
+
 /**
  * Self-healing seed: the plans table must contain a free row for signup /
  * onboarding / downgrade paths. If a fresh DB was never seeded, create it
@@ -37,15 +40,28 @@ export async function ensureFreeSubscription(userId: string) {
     select: {
       id: true,
       status: true,
+      periodStart: true,
+      periodEnd: true,
       plan: { select: { planType: true } },
     },
   });
 
   const status = existing?.status?.toLowerCase() ?? "";
+  const planType = existing?.plan.planType?.toLowerCase();
+  const hasPaidPlan = Boolean(planType && PAID_PLAN_TYPES.has(planType));
+
+  // Never rewrite a paid entitlement from a self-heal path.
+  //
+  // Callers reach here whenever `getSubscriptionWithPlan` fails, and that
+  // helper returns the same shape for "no subscription" and for a transient
+  // database/Polar error. Overwriting in the error case silently downgraded a
+  // paying customer, nulled their Polar `subscriptionId` and reset every
+  // workspace cap to Free — so a paid plan that is active or still inside its
+  // paid period (including a grace/past_due period) is left untouched.
   if (
     existing &&
-    ["active", "trialing"].includes(status) &&
-    existing.plan.planType !== "free"
+    hasPaidPlan &&
+    (["active", "trialing"].includes(status) || existing.periodEnd > new Date())
   ) {
     return { success: true as const, created: false };
   }

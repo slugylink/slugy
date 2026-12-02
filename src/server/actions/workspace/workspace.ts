@@ -21,6 +21,8 @@ import {
 } from "@/lib/cache-utils/workspace-cache";
 import { sendWorkspaceWelcomeEmail } from "@/server/actions/email";
 import { ensureFreeSubscription } from "@/lib/subscription/free-entitlement";
+import { getSubscriptionWithPlan } from "@/lib/subscription/queries";
+import { syncUserLimits } from "@/lib/subscription/limits-sync";
 
 // Revalidate all workspace-related cache tags
 async function revalidateWorkspaceTags() {
@@ -137,6 +139,20 @@ export async function createWorkspace({
       await ensureFreeSubscription(userId);
     } catch (error) {
       console.error("[workspace] Failed to ensure free subscription:", error);
+    }
+
+    // Denormalised caps start at schema defaults, which are the Free numbers.
+    // A paying owner's next workspace must inherit the plan's caps — otherwise
+    // it stops recording clicks at the free threshold (1k instead of 10k) and
+    // caps tags/UTM templates/teammates at the Free values.
+    try {
+      const entitlement = await getSubscriptionWithPlan(userId);
+      const planType = entitlement.subscription?.plan?.planType;
+      if (planType && planType !== "free") {
+        await syncUserLimits(userId, planType);
+      }
+    } catch (error) {
+      console.error("[workspace] Failed to sync plan limits:", error);
     }
 
     // Welcome email via Resend (same path as verify / magic-link).

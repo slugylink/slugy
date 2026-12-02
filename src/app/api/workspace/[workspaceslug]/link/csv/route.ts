@@ -12,7 +12,7 @@ import { validateUrlSafety } from "@/server/actions/url-scan";
 import { sendLinkMetadata } from "@/lib/tinybird/slugy-links-metadata";
 import { waitUntil } from "@/lib/background";
 import { jsonWithETag } from "@/lib/http";
-import { ensureCurrentUsageRecord } from "@/lib/usage/current-usage";
+import { refundLinkQuota, reserveLinkQuota } from "@/lib/usage/quota";
 
 export async function GET(
   req: Request,
@@ -247,7 +247,7 @@ export async function POST(
       );
     }
 
-    // Server-side size cap (client enforces 5MB too — never trust the client).
+    // Server-side size cap (client enforces 5MB too Ã¢â‚¬” never trust the client).
     const MAX_CSV_BYTES = 5 * 1024 * 1024;
     const MAX_CSV_ROWS = 5000;
     if (file.size > MAX_CSV_BYTES) {
@@ -279,7 +279,7 @@ export async function POST(
       return jsonWithETag(
         req,
         {
-          message: `CSV has too many rows (${records.length}). Maximum is ${MAX_CSV_ROWS} per import — split the file and retry.`,
+          message: `CSV has too many rows (${records.length}). Maximum is ${MAX_CSV_ROWS} per import Ã¢â‚¬” split the file and retry.`,
         },
         { status: 400 },
       );
@@ -299,6 +299,36 @@ export async function POST(
             planType: workspaceCheck.planType,
             attemptedToImport: records.length,
             allowedToImport: allowedToCreate,
+          },
+        },
+        { status: 403 },
+      );
+    }
+
+    // The pre-check above ran before per-row slug allocation and tag work, so
+    // two concurrent imports could both pass it. Reserve the whole file
+    // atomically on the quota row; unused reservations are refunded below.
+    const reservation = await reserveLinkQuota({
+      workspaceId: workspaceCheck.workspace.id,
+      ownerUserId: workspaceCheck.ownerUserId ?? session.user.id,
+      maxLinks: workspaceCheck.maxLinks,
+      count: records.length,
+    });
+
+    if (!reservation.ok) {
+      return NextResponse.json(
+        {
+          error:
+            "Link limit would be exceeded by this import. Please reduce the number of links or upgrade your plan.",
+          limitInfo: {
+            currentLinks: reservation.currentLinks,
+            maxLinks: workspaceCheck.maxLinks,
+            planType: workspaceCheck.planType,
+            attemptedToImport: records.length,
+            allowedToImport: Math.max(
+              0,
+              workspaceCheck.maxLinks - reservation.currentLinks,
+            ),
           },
         },
         { status: 403 },
@@ -434,7 +464,7 @@ export async function POST(
     }
 
     // Pre-check for existing slugs in the database to provide clearer errors up-front.
-    // Slugs are unique per (slug, domain) — scope to the import domain so
+    // Slugs are unique per (slug, domain) Ã¢â‚¬” scope to the import domain so
     // the same slug on another domain doesn't false-positive.
     const requestedSlugs = linksToCreate.map((l) => l.slug);
     if (requestedSlugs.length > 0) {
@@ -717,24 +747,20 @@ export async function POST(
       );
     }
 
+    // Skipped/duplicate rows never became links — return their reservation.
+    if (totalCreatedCount < records.length) {
+      await refundLinkQuota({
+        workspaceId: workspaceCheck.workspace.id,
+        ownerUserId: workspaceCheck.ownerUserId ?? session.user.id,
+        count: records.length - totalCreatedCount,
+      });
+    }
+
     // Update usage counters once at the end
     if (totalCreatedCount > 0) {
-      await db.$transaction(async (tx) => {
-        const currentUsage = await ensureCurrentUsageRecord(tx, {
-          workspaceId: workspaceCheck.workspace.id,
-          userId: workspaceCheck.ownerUserId ?? session.user.id,
-        });
-
-        await Promise.all([
-          tx.workspace.update({
-            where: { id: workspaceCheck.workspace.id },
-            data: { linksUsage: { increment: totalCreatedCount } },
-          }),
-          tx.usage.update({
-            where: { id: currentUsage.id },
-            data: { linksCreated: { increment: totalCreatedCount } },
-          }),
-        ]);
+      await db.workspace.update({
+        where: { id: workspaceCheck.workspace.id },
+        data: { linksUsage: { increment: totalCreatedCount } },
       });
     }
 

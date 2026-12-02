@@ -4,6 +4,8 @@ import Hero from "./_components/hero";
 import ToolsSection from "./_components/tools-section";
 import Differentiator from "./_components/differentiator";
 import { MotionProvider, Reveal } from "./_components/reveal";
+import { JsonLd } from "@/components/seo/json-ld";
+import { webPageJsonLd } from "@/lib/seo/json-ld";
 
 export const metadata: Metadata = {
   alternates: { canonical: "/" },
@@ -91,6 +93,14 @@ const FinalCta = dynamic(() => import("./_components/final-cta"), {
 export default function Home() {
   return (
     <main className="mt-[65px] min-h-screen overflow-x-hidden">
+      <JsonLd
+        data={webPageJsonLd({
+          path: "/",
+          name: "Slugy — Short Links with Powerful Analytics",
+          description:
+            "Open-source URL shortener with click, lead and sales analytics, bio links, custom domains and a free UTM builder.",
+        })}
+      />
       <div className="landing-hero-shell relative mx-auto w-[99%] overflow-hidden rounded-3xl border py-10 pb-20 sm:py-14 sm:pb-24">
         <div className="landing-hero-axes pointer-events-none absolute inset-0" />
         <Reveal className="relative z-20 mx-auto max-w-6xl py-4">

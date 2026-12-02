@@ -131,6 +131,34 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
 
+  // One subscription per user. Polar bills every subscription separately while
+  // the app stores a single row per user (`referenceId`), so letting an already
+  // subscribed customer check out again would charge twice and leave the older
+  // plan invisible. Changes go through the customer portal, which prorates the
+  // existing subscription instead of creating a parallel one.
+  // Legacy lifetime Basic has no Polar subscription id, so those users can
+  // still buy a paid plan.
+  const existingPaid = await db.subscription.findFirst({
+    where: {
+      referenceId: session.user.id,
+      status: { in: ["active", "trialing"] },
+      subscriptionId: { not: null },
+    },
+    select: { periodEnd: true, plan: { select: { planType: true } } },
+  });
+  if (
+    existingPaid &&
+    ["pro", "growth", "premium"].includes(
+      existingPaid.plan.planType.toLowerCase(),
+    ) &&
+    existingPaid.periodEnd > new Date()
+  ) {
+    return NextResponse.redirect(
+      new URL("/api/subscription/manage", req.nextUrl.origin),
+      303,
+    );
+  }
+
   // Build checkout URL with customer info and products
   const checkoutUrl = buildCheckoutUrl(req, user);
   const productIds = checkoutUrl.searchParams.getAll("products");

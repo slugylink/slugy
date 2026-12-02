@@ -12,10 +12,16 @@ const jsonLd = {
       "@type": "Organization",
       "@id": `${BASE_URL}/#organization`,
       name: "Slugy",
+      alternateName: "Slugy URL Shortener",
       url: BASE_URL,
+      description:
+        "Open-source link management platform: branded short links, click/lead/sales analytics, link-in-bio pages and custom domains.",
       logo: {
         "@type": "ImageObject",
         url: `${BASE_URL}/android-chrome-512x512.png`,
+        width: 512,
+        height: 512,
+        caption: "Slugy logo",
       },
       sameAs: [
         "https://github.com/slugylink/slugy",

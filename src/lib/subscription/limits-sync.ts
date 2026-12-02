@@ -2,6 +2,7 @@ import "server-only";
 import { db } from "@/server/db";
 import { PlanType } from "@prisma/client";
 import { revalidateTag } from "next/cache";
+import { invalidateWorkspaceLimitsCache } from "@/lib/cache-utils/workspace-cache";
 import {
   BASIC_PLAN,
   FREE_PLAN,
@@ -68,6 +69,10 @@ export async function syncUserLimits(userId: string, planType: PlanType) {
     }
 
     // Update all workspaces for this user with new limits
+    const workspaces = await db.workspace.findMany({
+      where: { userId },
+      select: { id: true },
+    });
     await db.workspace.updateMany({
       where: { userId },
       data: {
@@ -78,6 +83,15 @@ export async function syncUserLimits(userId: string, planType: PlanType) {
         maxUtmTemplates: plan.maxUtmTemplates,
       },
     });
+
+    // The click counter short-circuits on the cached limits, so a plan change
+    // (especially an upgrade) must evict it — otherwise the new cap is ignored
+    // for the cache TTL (~24 h) and clicks silently stop being recorded.
+    await Promise.all(
+      workspaces.map((workspace) =>
+        invalidateWorkspaceLimitsCache(workspace.id).catch(() => undefined),
+      ),
+    );
 
     // Update all bio galleries for this user with new limits
     await db.bio.updateMany({

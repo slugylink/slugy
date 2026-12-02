@@ -95,6 +95,74 @@ export async function createLinkWithQuota<T>(
 }
 
 /**
+ * Reserve `count` units of the MONTHLY link quota for a bulk/CSV import.
+ *
+ * Bulk routes validate and URL-scan rows before inserting, so a plain
+ * "read usage, compare, insert later" pre-check runs on a stale snapshot and N
+ * concurrent imports each pass it. This reserves the whole batch atomically
+ * under the same `FOR UPDATE` lock the single-link path uses: either the batch
+ * fits or nothing is reserved. Callers refund the unused remainder with
+ * `refundLinkQuota()` once duplicate rows are known.
+ */
+export async function reserveLinkQuota(input: {
+  workspaceId: string;
+  ownerUserId: string;
+  maxLinks: number;
+  count: number;
+}): Promise<
+  { ok: true; reserved: number } | { ok: false; currentLinks: number }
+> {
+  if (input.count <= 0) return { ok: true, reserved: 0 };
+
+  return db.$transaction(async (tx) => {
+    const usage = await ensureCurrentUsageRecord(tx, {
+      workspaceId: input.workspaceId,
+      userId: input.ownerUserId,
+    });
+    const rows = await tx.$queryRaw<
+      Array<{ id: string; linksCreated: number }>
+    >`SELECT id, "linksCreated" FROM "usages" WHERE id = ${usage.id} AND "deletedAt" IS NULL FOR UPDATE`;
+
+    const row = rows[0];
+    if (!row) return { ok: false as const, currentLinks: 0 };
+    if (row.linksCreated + input.count > input.maxLinks) {
+      return { ok: false as const, currentLinks: row.linksCreated };
+    }
+
+    await tx.usage.update({
+      where: { id: row.id },
+      data: { linksCreated: { increment: input.count } },
+    });
+
+    return { ok: true as const, reserved: input.count };
+  });
+}
+
+/** Return quota reserved by `reserveLinkQuota` for rows that were rejected. */
+export async function refundLinkQuota(input: {
+  workspaceId: string;
+  ownerUserId: string;
+  count: number;
+}): Promise<void> {
+  if (input.count <= 0) return;
+
+  try {
+    await db.$transaction(async (tx) => {
+      const usage = await ensureCurrentUsageRecord(tx, {
+        workspaceId: input.workspaceId,
+        userId: input.ownerUserId,
+      });
+      await tx.usage.updateMany({
+        where: { id: usage.id, linksCreated: { gte: input.count } },
+        data: { linksCreated: { decrement: input.count } },
+      });
+    });
+  } catch (error) {
+    console.error("[refundLinkQuota] failed:", error);
+  }
+}
+
+/**
  * Lifetime workspace counter maintenance on delete. `Workspace.linksUsage`
  * tracks live links and always goes down on delete (floor-guarded).
  *

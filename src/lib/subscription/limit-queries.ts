@@ -1,4 +1,4 @@
-import "server-only";
+﻿import "server-only";
 import { db } from "@/server/db";
 import { getSubscriptionWithPlan } from "@/lib/subscription/queries";
 import { getFreePlanLimits } from "@/lib/subscription/limits-sync";
@@ -28,6 +28,7 @@ export async function checkWorkspaceAccessAndLimits(
     if (!workspace) {
       return {
         success: false,
+        reason: "workspace_not_found" as const,
         message: "Workspace not found or access denied",
         workspace: null,
         canCreateLinks: false,
@@ -46,9 +47,12 @@ export async function checkWorkspaceAccessAndLimits(
     }
 
     if (!subscriptionResult.success || !subscriptionResult.subscription) {
+      // Distinguish "cannot verify" from "no entitlement": the caller must not
+      // report 401 Unauthorized for a transient Polar/DB failure.
       return {
         success: false,
-        message: "No active subscription found",
+        reason: "subscription_unavailable" as const,
+        message: "Subscription could not be verified. Please retry.",
         workspace: null,
         canCreateLinks: false,
         currentLinks: 0,

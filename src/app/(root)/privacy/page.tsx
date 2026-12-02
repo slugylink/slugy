@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { JsonLd } from "@/components/seo/json-ld";
+import { breadcrumbJsonLd, webPageJsonLd } from "@/lib/seo/json-ld";
 
 export const metadata: Metadata = {
   title: "Privacy Policy",
@@ -36,6 +38,21 @@ const LAST_UPDATED = "October 10, 2026";
 export default function PrivacyPage() {
   return (
     <main className="mx-auto mt-[120px] min-h-[50vh] w-full max-w-3xl px-4 pb-20">
+      <JsonLd
+        data={webPageJsonLd({
+          path: "/privacy",
+          name: "Privacy Policy",
+          type: "PrivacyPolicy",
+          description:
+            "How Slugy collects, uses, and protects data: accounts, links, click analytics, cookies, and processors.",
+        })}
+      />
+      <JsonLd
+        data={breadcrumbJsonLd([
+          { name: "Home", path: "/" },
+          { name: "Privacy Policy", path: "/privacy" },
+        ])}
+      />
       <header className="mb-10 border-b pb-8">
         <h1 className="text-3xl font-medium tracking-tight text-balance sm:text-4xl">
           Privacy Policy

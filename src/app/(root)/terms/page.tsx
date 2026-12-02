@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { JsonLd } from "@/components/seo/json-ld";
+import { breadcrumbJsonLd, webPageJsonLd } from "@/lib/seo/json-ld";
 
 export const metadata: Metadata = {
   title: "Terms of Service",
@@ -36,6 +38,21 @@ const LAST_UPDATED = "October 2, 2026";
 export default function TermsPage() {
   return (
     <main className="mx-auto mt-[120px] min-h-[50vh] w-full max-w-3xl px-4 pb-20">
+      <JsonLd
+        data={webPageJsonLd({
+          path: "/terms",
+          name: "Terms of Service",
+          type: "TermsOfService",
+          description:
+            "The terms for using Slugy: acceptable use, plans and billing, rate limits, availability, and liability.",
+        })}
+      />
+      <JsonLd
+        data={breadcrumbJsonLd([
+          { name: "Home", path: "/" },
+          { name: "Terms of Service", path: "/terms" },
+        ])}
+      />
       <header className="mb-10 border-b pb-8">
         <h1 className="text-3xl font-medium tracking-tight text-balance sm:text-4xl">
           Terms of Service

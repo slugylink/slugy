@@ -3,6 +3,8 @@ import Link from "next/link";
 import { QrCode, Link2, ArrowRight, Eraser, Route } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription } from "@/components/ui/card";
+import { JsonLd } from "@/components/seo/json-ld";
+import { breadcrumbJsonLd, webPageJsonLd } from "@/lib/seo/json-ld";
 
 export const metadata: Metadata = {
   title: "Free Marketing Tools — QR Generator & UTM Builder",
@@ -117,6 +119,21 @@ const jsonLd = {
 export default function ToolsPage() {
   return (
     <main className="mt-[65px] min-h-screen">
+      <JsonLd
+        data={webPageJsonLd({
+          path: "/tools",
+          name: "Free Tools",
+          type: "CollectionPage",
+          description:
+            "Free URL and marketing tools: UTM builder, QR code generator, UTM stripper and redirect checker.",
+        })}
+      />
+      <JsonLd
+        data={breadcrumbJsonLd([
+          { name: "Home", path: "/" },
+          { name: "Free Tools", path: "/tools" },
+        ])}
+      />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}

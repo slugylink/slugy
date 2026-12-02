@@ -96,8 +96,8 @@ const createLinkSchema = z
     trackConversion: z.boolean().optional().default(false),
   })
   .superRefine((data, ctx) => {
-    // Custom slugs share path space with app/marketing routes — a stored but
-    // shadowed slug ("login", "pricing", "b", …) would never redirect.
+    // Custom slugs share path space with app/marketing routes â€” a stored but
+    // shadowed slug ("login", "pricing", "b", â€¦) would never redirect.
     const rawSlug = data.slug?.trim();
     if (rawSlug) {
       const slugCheck = validateLinkSlug(rawSlug);
@@ -268,10 +268,19 @@ export async function POST(
       ]);
 
     if (!workspaceCheck.success || !workspaceCheck.workspace) {
+      const workspaceMissing =
+        "reason" in workspaceCheck &&
+        workspaceCheck.reason === "workspace_not_found";
+      // A transient entitlement lookup failure is retryable, not an auth error.
       return jsonWithETag(
         req,
-        apiErrorPayload("Unauthorized", "UNAUTHORIZED"),
-        { status: 401 },
+        apiErrorPayload(
+          workspaceMissing
+            ? "Unauthorized"
+            : "Subscription could not be verified. Please retry.",
+          workspaceMissing ? "UNAUTHORIZED" : "SERVICE_UNAVAILABLE",
+        ),
+        { status: workspaceMissing ? 401 : 503 },
       );
     }
 
@@ -390,7 +399,7 @@ export async function POST(
       ? hashLinkPassword(validatedData.password)
       : null;
 
-    // Plan tag cap resolves before creation — tags now persist synchronously.
+    // Plan tag cap resolves before creation â€” tags now persist synchronously.
     const ownerPlan = await db.plan.findFirst({
       where: {
         planType:
@@ -558,8 +567,8 @@ export async function POST(
             },
             domain,
           ),
-          // Direct Tinybird metadata write (don't rely only on Inngest —
-          // analytics_pipe INNER JOINs metadata; missing rows → 0 clicks UI)
+          // Direct Tinybird metadata write (don't rely only on Inngest â€”
+          // analytics_pipe INNER JOINs metadata; missing rows â†’ 0 clicks UI)
           sendLinkMetadata({
             link_id: result.id,
             domain,

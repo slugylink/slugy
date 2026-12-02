@@ -406,7 +406,14 @@ const CreateLinkForm = React.memo(
                     duration: 5000,
                     action: {
                       label: "Upgrade",
-                      onClick: () => window.open("/upgrade", "_blank"),
+                      // Workspace-scoped: limits belong to the workspace owner,
+                      // so an unscoped /upgrade would sell a member a personal
+                      // plan that never lifts this workspace's cap.
+                      onClick: () =>
+                        window.open(
+                          `/${workspaceslug}/settings/billing/upgrade`,
+                          "_blank",
+                        ),
                     },
                   },
                 );
