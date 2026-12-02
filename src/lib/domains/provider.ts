@@ -15,6 +15,8 @@
  * bursts). Past that, split tenants across sites.
  */
 
+import { redis } from "@/lib/redis";
+
 export type DomainProviderId = "vercel" | "netlify";
 
 export interface DnsInstructions {
@@ -41,6 +43,18 @@ export interface DnsCheckResult extends ProviderResult {
   configured: boolean;
 }
 
+export interface CertificateInfo {
+  /** Domains currently covered by the site certificate. */
+  domains: string[];
+  state?: string;
+  expiresAt?: string;
+}
+
+export interface ProvisionResult extends ProviderResult {
+  /** Domain whose DNS blocks the (site-wide) certificate order, if any. */
+  blockedBy?: string;
+}
+
 export interface HostingProvider {
   id: DomainProviderId;
   label: string;
@@ -50,6 +64,10 @@ export interface HostingProvider {
   remove(domain: string): Promise<ProviderResult>;
   verify(domain: string): Promise<VerifyDomainResult>;
   checkDns(domain: string): Promise<DnsCheckResult>;
+  /** Providers with site-wide certificates (Netlify) expose the coverage. */
+  certificate?: () => Promise<CertificateInfo | null>;
+  /** Ask the provider to (re)issue the site certificate. Debounced. */
+  provisionCertificate?: () => Promise<ProvisionResult>;
 }
 
 const NETLIFY_API = "https://api.netlify.com/api/v1";
@@ -443,17 +461,37 @@ const netlify: HostingProvider = {
       // DNS is right; the domain is only usable once Netlify has issued a
       // certificate for it (otherwise the browser shows a TLS name mismatch).
       const tls = await probeTls(domain);
-      if (!tls.ok) {
+      if (tls.ok) return { success: true, verified: true };
+
+      // Netlify certificates are per-site: when this alias is missing from the
+      // current certificate, ask for a re-issue instead of telling the customer
+      // to wait for something that will never happen on its own.
+      const cert = await netlify.certificate?.();
+      if (cert && !cert.domains.includes(domain)) {
+        const provisioning = await netlify.provisionCertificate?.();
+        if (provisioning?.success) {
+          return {
+            success: true,
+            verified: false,
+            error: `DNS is correct. A certificate request for ${domain} has been submitted — it usually lands within a few minutes, then verify again.`,
+          };
+        }
         return {
           success: true,
           verified: false,
           error:
-            `DNS points at Netlify, but no certificate is issued for ${domain} yet (${tls.reason}). ` +
-            "Add the domain under Project configuration → Domain management, wait for TLS provisioning, then verify again.",
+            provisioning?.error ??
+            `DNS is correct, but Netlify has not issued a certificate for ${domain} yet.`,
         };
       }
 
-      return { success: true, verified: true };
+      return {
+        success: true,
+        verified: false,
+        error:
+          `DNS points at Netlify and the certificate covers ${domain}, but the TLS handshake still fails (${tls.reason}). ` +
+          "Wait for the certificate to propagate, then verify again.",
+      };
     } catch (error) {
       return {
         success: false,
@@ -481,6 +519,129 @@ const netlify: HostingProvider = {
         `${instructions.cname}, or an apex A record to ${instructions.apexIp}, ` +
         "then retry. Netlify issues the certificate after DNS resolves.",
     };
+  },
+
+  /**
+   * Netlify keeps ONE certificate per site covering the primary domain plus
+   * every alias. Adding an alias does not extend the existing certificate, so a
+   * domain added before its DNS resolves (the normal SaaS flow: add → ask the
+   * customer to configure DNS) stays out of the cert until it is re-issued.
+   */
+  async certificate() {
+    try {
+      const { token, siteId } = netlifyCredentials();
+      const response = await fetch(`${NETLIFY_API}/sites/${siteId}/ssl`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!response.ok) return null;
+
+      const data = await readJson<{
+        domains?: string[];
+        state?: string;
+        expires_at?: string;
+      }>(response);
+      if (!data) return null;
+
+      return {
+        domains: data.domains ?? [],
+        state: data.state,
+        expiresAt: data.expires_at,
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  /**
+   * Re-issue the site certificate — the API equivalent of the dashboard's
+   * "Renew certificate" button (`POST /sites/{id}/ssl/renew`; falls back to the
+   * create endpoint when the site has no certificate yet).
+   *
+   * Only safe when every attached domain resolves to Netlify: Let's Encrypt
+   * fails the whole order if one identifier cannot be validated, which would
+   * strand every pending customer domain. A Redis lease stops concurrent users
+   * and cron runs from burning the duplicate-certificate rate limit.
+   */
+  async provisionCertificate() {
+    try {
+      const creds = netlifyCredentials();
+      const site = await netlifySite(creds.token, creds.siteId);
+
+      const attached = Array.from(
+        new Set(
+          [site.custom_domain, ...(site.domain_aliases ?? [])].filter(
+            (value): value is string => Boolean(value),
+          ),
+        ),
+      );
+
+      for (const domain of attached) {
+        const dns = await netlify.checkDns(domain);
+        if (!dns.configured) {
+          return {
+            success: false,
+            blockedBy: domain,
+            error: `${domain} does not resolve to Netlify yet, so a certificate order would fail for the whole site.`,
+          };
+        }
+      }
+
+      const leaseKey = `domain-cert:renew:${creds.siteId}`;
+      try {
+        const leased = await redis.get<string>(leaseKey);
+        if (leased) {
+          return {
+            success: false,
+            error:
+              "A certificate renewal was requested recently; try again later.",
+          };
+        }
+        await redis.set(leaseKey, new Date().toISOString(), { ex: 3600 });
+      } catch {
+        // Redis is best-effort: Netlify still rate-limits serverside.
+      }
+
+      let response = await fetch(
+        `${NETLIFY_API}/sites/${creds.siteId}/ssl/renew`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${creds.token}`,
+            "Content-Type": "application/json",
+          },
+          signal: AbortSignal.timeout(20000),
+        },
+      );
+
+      if (response.status === 404) {
+        response = await fetch(`${NETLIFY_API}/sites/${creds.siteId}/ssl`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${creds.token}`,
+            "Content-Type": "application/json",
+          },
+          signal: AbortSignal.timeout(20000),
+        });
+      }
+
+      if (!response.ok) {
+        const data = await readJson<{ message?: string }>(response);
+        return {
+          success: false,
+          error:
+            data?.message || `Certificate request failed (${response.status})`,
+        };
+      }
+
+      return { success: true };
+    } catch (error) {
+      return {
+        success: false,
+        error:
+          error instanceof Error ? error.message : "Certificate request failed",
+      };
+    }
   },
 };
 

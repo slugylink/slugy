@@ -20,6 +20,10 @@
     {
       "path": "/api/cron/webhook-deliveries",
       "schedule": "30 2 * * *"
+    },
+    {
+      "path": "/api/cron/domain-ssl",
+      "schedule": "0 * * * *"
     }
   ]
 }

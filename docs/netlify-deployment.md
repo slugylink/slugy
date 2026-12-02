@@ -36,6 +36,7 @@ with no config beyond `netlify.toml`.
 | `netlify/functions/cron-usage.mjs`                | `15 2 * * *` → `GET /api/cron/usage`                             |
 | `netlify/functions/cron-subscription-renewal.mjs` | `0 2 * * *` → `GET /api/cron/subscription-renewal`               |
 | `netlify/functions/cron-webhook-deliveries.mjs`   | `30 2 * * *` → `GET /api/cron/webhook-deliveries`                |
+| `netlify/functions/cron-domain-ssl.mjs`           | `0 * * * *` → `GET /api/cron/domain-ssl` (certificate sweep)     |
 | `netlify/lib/cron.mjs`                            | Shared runner: `Authorization: Bearer $CRON_SECRET`, 9 s timeout |
 
 Scheduled Functions are a Netlify Functions feature, not a config block, so each
@@ -111,9 +112,42 @@ unset it picks whichever credentials exist. Set on the Netlify site:
 
 Flow: **Add Domain** → `PATCH /sites/{site_id}` adds the domain to
 `domain_aliases` → the customer creates the CNAME (`<name>.netlify.app`) or an
-apex `A` record (`75.2.60.5`) → **Verify** checks DNS over HTTPS and Netlify
-issues the certificate on its own. Netlify has no ownership TXT record, so the
-`_vercel` TXT row is hidden when the CNAME target is not a Vercel one.
+apex `A` record (`75.2.60.5`) → **Verify** checks DNS over HTTPS. Netlify has no
+ownership TXT record, so the `_vercel` TXT row is hidden when the CNAME target is
+not a Vercel one.
+
+### Automatic certificates (Netlify is not Vercel here)
+
+Vercel issues **one certificate per domain** as soon as it is attached, which is
+why custom domains "just work" there. Netlify keeps **one certificate per site**
+covering the primary domain plus every alias, and adding an alias does **not**
+extend it. A domain added before its DNS resolves (the normal SaaS flow: add
+first, ask the customer to configure DNS second) therefore sits on Netlify's
+shared `*.netlify.app` certificate — Chrome shows _"Your connection is not
+private"_ — until someone presses **Renew certificate**.
+
+`HostingProvider.provisionCertificate()` is the API equivalent of that button
+(`POST /sites/{id}/ssl/renew`, falling back to `POST /sites/{id}/ssl` when the
+site has no certificate yet). Two paths call it:
+
+1. **Verify** — DNS correct but TLS failing and the domain missing from
+   `GET /sites/{id}/ssl` → `domains`: the request is submitted immediately and
+   the UI reports _"a certificate request has been submitted"_.
+2. **`/api/cron/domain-ssl`** (hourly) — re-verifies up to five pending domains,
+   so a customer who configures DNS hours later still gets a certificate without
+   anyone touching the dashboard.
+
+Guards, because a certificate request is site-wide and rate-limited:
+
+- **Every** attached domain must resolve to Netlify first; one broken alias fails
+  the whole Let's Encrypt order, so provisioning is skipped and the blocking
+  domain is returned as `blockedBy`.
+- A Redis lease (`domain-cert:renew:<site_id>`, 1 h) stops concurrent users and
+  cron runs from re-requesting — Let's Encrypt allows 5 duplicate certificates
+  per week per name set and 5 failed validations per hostname per hour.
+- The cron stops after the first successful request in a run, since one order
+  covers every domain on the site. Net effect: at most one renewal per hour,
+  batching every domain added in that window.
 
 **Two Netlify constraints to plan around:**
 
